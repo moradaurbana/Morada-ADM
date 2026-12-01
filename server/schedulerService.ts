@@ -665,7 +665,7 @@ export class BackendSchedulerService {
         : '';
 
     const urgencia = (dias: number) =>
-      dias < 0 ? `VENCIDO há ${Math.abs(dias)}d` : dias === 0 ? 'VENCE HOJE' : `em ${dias} dia(s)`;
+      dias < 0 ? `VENCIDO há ${Math.abs(dias)}d` : dias === 0 ? 'VENCE HOJE' : `vence em ${dias} dia(s)`;
 
     const contratos = items.filter((i) => i.category === 'contrato');
     const condominios = items.filter((i) => i.category === 'condominio');
@@ -674,30 +674,16 @@ export class BackendSchedulerService {
     const lines: string[] = [
       `${greeting}, ${this.state.config.adminNome || 'Administrador'}! 👋`,
       '',
-      `🔔 *Verificação Diária de Vencimentos (${todayBr})*`,
-      `Itens com vencimento nos próximos ${this.state.config.antecedenciaDias} dias:`,
+      `Compartilho a listagem de *boletos e prestações de contas* com vencimento próximo (${todayBr}):`,
     ];
-
-    if (contratos.length > 0) {
-      lines.push('');
-      lines.push(`📄 *CONTRATOS (${contratos.length})*`);
-      contratos.forEach((c) => {
-        lines.push(
-          `• *${c.entityCode}* — ${c.imovelEndereco}\n` +
-            `  ${c.responsavelNome}\n` +
-            `  📅 Término: ${c.dueDateBr} (${urgencia(c.diasRestantes)})`
-        );
-      });
-    }
 
     if (condominios.length > 0) {
       lines.push('');
-      lines.push(`🏢 *CONDOMÍNIOS (${condominios.length})*`);
+      lines.push(`🏢 *Condomínios a Vencer (${condominios.length})*`);
       condominios.forEach((c) => {
         const val = formatBRL(c.valor);
         lines.push(
-          `• *${c.entityCode}* — ${c.imovelEndereco}${val ? ` (${val})` : ''}\n` +
-            `  ${c.responsavelNome}\n` +
+          `• *${c.entityCode}* — ${c.imovelEndereco}${val ? ` — ${val}` : ''}\n` +
             `  📅 Vencimento: ${c.dueDateBr} (${urgencia(c.diasRestantes)})`
         );
       });
@@ -705,21 +691,31 @@ export class BackendSchedulerService {
 
     if (iptus.length > 0) {
       lines.push('');
-      lines.push(`🏛️ *IPTU (${iptus.length})*`);
+      lines.push(`🏛️ *IPTU a Vencer (${iptus.length})*`);
       iptus.forEach((c) => {
         const val = formatBRL(c.valor);
         lines.push(
           `• *${c.entityCode}*${c.detalheExtra ? ` (${c.detalheExtra})` : ''} — ${c.imovelEndereco}${
-            val ? ` (${val})` : ''
+            val ? ` — ${val}` : ''
           }\n` +
-            `  ${c.responsavelNome}\n` +
             `  📅 Vencimento: ${c.dueDateBr} (${urgencia(c.diasRestantes)})`
         );
       });
     }
 
+    if (contratos.length > 0) {
+      lines.push('');
+      lines.push(`📄 *Prestações / Contratos Próximos (${contratos.length})*`);
+      contratos.forEach((c) => {
+        lines.push(
+          `• *${c.entityCode}* — ${c.imovelEndereco}\n` +
+            `  📅 Término/Prazo: ${c.dueDateBr} (${urgencia(c.diasRestantes)})`
+        );
+      });
+    }
+
     lines.push('');
-    lines.push('Acesse *Gestão de Alertas* na plataforma para concluir as tratativas. 🤝');
+    lines.push('Qualquer dúvida sobre os lançamentos, estou à disposição! 🤝');
     return lines.join('\n');
   }
 
