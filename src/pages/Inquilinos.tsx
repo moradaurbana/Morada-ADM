@@ -15,6 +15,8 @@ interface Inquilino {
   tipoGarantia: 'Fiador' | 'Seguro Fiança' | 'Caução' | 'Sem Garantia';
   dadosGarantia: string;
   enderecoAnterior: string;
+  nomeFinanceiro?: string;
+  whatsappFinanceiro?: string;
   createdAt: string;
 }
 
@@ -91,7 +93,7 @@ export default function Inquilinos() {
   };
 
   const openNewModal = () => {
-    reset({ tipoGarantia: 'Fiador' });
+    reset({ tipoGarantia: 'Fiador', nomeFinanceiro: '', whatsappFinanceiro: '' });
     setEditingId(null);
     setIsModalOpen(true);
   };
@@ -168,7 +170,15 @@ export default function Inquilinos() {
                         <p className="text-xs text-gray-500">{inq.email}</p>
                       </td>
                       <td className="p-4 text-sm text-gray-600">{inq.documento}</td>
-                      <td className="p-4 text-sm text-gray-600">{inq.telefone}</td>
+                      <td className="p-4 text-sm text-gray-600">
+                        <p>{inq.telefone}</p>
+                        {(inq.nomeFinanceiro || inq.whatsappFinanceiro) && (
+                          <p className="text-xs text-green-700 mt-0.5">
+                            Fin: {inq.nomeFinanceiro || inq.nome.split(' ')[0]}
+                            {inq.whatsappFinanceiro ? ` (${inq.whatsappFinanceiro})` : ''}
+                          </p>
+                        )}
+                      </td>
                       <td className="p-4">
                         <span className="px-2 py-1 bg-gray-100 text-gray-600 rounded text-xs font-medium">
                           {inq.tipoGarantia}
@@ -230,6 +240,31 @@ export default function Inquilinos() {
                 <div className="space-y-1">
                   <label className="text-sm font-medium text-gray-700">Email</label>
                   <input type="email" {...register('email')} className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none" />
+                </div>
+
+                <div className="md:col-span-2 p-3.5 bg-green-50/70 border border-green-200 rounded-xl space-y-3">
+                  <div>
+                    <p className="text-xs font-bold text-green-800 uppercase tracking-wide">Envio de Cobrança por WhatsApp (Opcional)</p>
+                    <p className="text-xs text-green-700">Preencha caso o responsável pelo pagamento seja outra pessoa ou outro número.</p>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-gray-700">Responsável / Saudação WhatsApp</label>
+                      <input
+                        {...register('nomeFinanceiro')}
+                        placeholder="Ex: Ana Lúcia"
+                        className="w-full p-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-xs font-medium text-gray-700">WhatsApp Financeiro</label>
+                      <input
+                        {...register('whatsappFinanceiro')}
+                        placeholder="Se vazio, usa o telefone principal"
+                        className="w-full p-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none"
+                      />
+                    </div>
+                  </div>
                 </div>
 
                 <div className="space-y-1 md:col-span-2">

@@ -4,6 +4,7 @@ import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { Plus, Edit2, Trash2, X, MapPin, Search } from 'lucide-react';
 import { useForm } from 'react-hook-form';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { syncBackendSchedulerFromFirestore } from '../lib/operationalAlerts';
 
 interface Imovel {
   id: string;
@@ -17,9 +18,12 @@ interface Imovel {
   vagas: number;
   valorLocacao: number;
   valorCondominio: number;
+  condominioPagoPelaAdm?: boolean;
+  diaVencimentoCondominio?: number | null;
   valorIptu: number;
   iptuAtivo: boolean;
   iptuPagoPelaAdm: boolean;
+  diaVencimentoIptu?: number | null;
   iptuNumParcelas: number;
   iptuMesInicio: number;
   caracteristicas: string;
@@ -103,9 +107,16 @@ export default function Imoveis() {
         vagas: Number(data.vagas) || 0,
         valorLocacao: Number(data.valorLocacao) || 0,
         valorCondominio: Number(data.valorCondominio) || 0,
+        condominioPagoPelaAdm: Boolean(data.condominioPagoPelaAdm),
+        diaVencimentoCondominio: data.diaVencimentoCondominio
+          ? Math.min(31, Math.max(1, Number(data.diaVencimentoCondominio)))
+          : null,
         valorIptu: Number(data.valorIptu) || 0,
         iptuAtivo: data.iptuAtivo || false,
         iptuPagoPelaAdm: data.iptuPagoPelaAdm || false,
+        diaVencimentoIptu: data.diaVencimentoIptu
+          ? Math.min(31, Math.max(1, Number(data.diaVencimentoIptu)))
+          : null,
         iptuNumParcelas: Number(data.iptuNumParcelas) || 10,
         iptuMesInicio: Number(data.iptuMesInicio) || 2,
         coProprietariosIds: (data.coProprietariosIds || []).filter(id => id !== '')
@@ -123,6 +134,7 @@ export default function Imoveis() {
       reset();
       setEditingId(null);
       fetchData();
+      void syncBackendSchedulerFromFirestore();
     } catch (error) {
       handleFirestoreError(error, editingId ? OperationType.UPDATE : OperationType.CREATE, 'imoveis');
     }
@@ -144,6 +156,7 @@ export default function Imoveis() {
       await deleteDoc(doc(db, 'imoveis', confirmDelete));
       setConfirmDelete(null);
       fetchData();
+      void syncBackendSchedulerFromFirestore();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `imoveis/${confirmDelete}`);
     }
@@ -306,8 +319,22 @@ export default function Imoveis() {
                     </div>
                     <div className="flex justify-between text-sm">
                       <span className="text-gray-500">Condomínio</span>
-                      <span className="font-medium text-gray-700">{formatCurrency(imovel.valorCondominio)}</span>
+                      <span className="font-medium text-gray-700">
+                        {formatCurrency(imovel.valorCondominio)}
+                        {imovel.condominioPagoPelaAdm && imovel.diaVencimentoCondominio
+                          ? ` (Adm • dia ${imovel.diaVencimentoCondominio})`
+                          : ''}
+                      </span>
                     </div>
+                    {imovel.iptuPagoPelaAdm && (
+                      <div className="flex justify-between text-sm">
+                        <span className="text-gray-500">IPTU (Adm)</span>
+                        <span className="font-medium text-gray-700">
+                          {formatCurrency(imovel.valorIptu)}
+                          {imovel.diaVencimentoIptu ? ` (dia ${imovel.diaVencimentoIptu})` : ''}
+                        </span>
+                      </div>
+                    )}
                     <div className="flex justify-between text-sm pt-2 border-t border-gray-50">
                       <span className="text-xs text-gray-400">Proprietário</span>
                       <span className="text-xs font-medium text-gray-600 truncate max-w-[150px]" title={getProprietarioName(imovel.proprietarioId)}>
@@ -468,43 +495,110 @@ export default function Imoveis() {
                   </div>
                 </div>
 
-                <div className="mt-4 p-4 bg-gray-50 rounded-xl border border-gray-100">
-                  <div className="flex items-center gap-2 mb-2">
-                    <input type="checkbox" {...register('iptuAtivo')} id="iptuAtivo" className="w-4 h-4 text-[#F47B20] border-gray-300 rounded focus:ring-[#F47B20]" />
-                    <label htmlFor="iptuAtivo" className="text-sm font-semibold text-[#1E2732]">Ativar cobrança automática de IPTU</label>
+                <div className="mt-4 grid grid-cols-1 md:grid-cols-2 gap-4">
+                  {/* Bloco Condomínio Pago pela Adm */}
+                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        {...register('condominioPagoPelaAdm')}
+                        id="condominioPagoPelaAdm"
+                        className="w-4 h-4 text-[#F47B20] border-gray-300 rounded focus:ring-[#F47B20]"
+                      />
+                      <label htmlFor="condominioPagoPelaAdm" className="text-sm font-semibold text-[#1E2732]">
+                        Condomínio pago pela administração
+                      </label>
+                    </div>
+                    <div className="space-y-1">
+                      <label className="text-sm font-medium text-gray-700">
+                        Dia de Vencimento do Condomínio (1-31)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={31}
+                        {...register('diaVencimentoCondominio')}
+                        className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none bg-white"
+                        placeholder="Ex: 10"
+                      />
+                      <p className="text-[11px] text-gray-500">
+                        Gera alertas antecipados na plataforma e por WhatsApp para pagamento do boleto.
+                      </p>
+                    </div>
                   </div>
 
-                  <div className="flex items-center gap-2 mb-4">
-                    <input type="checkbox" {...register('iptuPagoPelaAdm')} id="iptuPagoPelaAdm" className="w-4 h-4 text-[#F47B20] border-gray-300 rounded focus:ring-[#F47B20]" />
-                    <label htmlFor="iptuPagoPelaAdm" className="text-sm font-semibold text-[#1E2732]">IPTU pago pela administração</label>
-                  </div>
-                  
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    <div className="space-y-1">
-                      <label className="text-sm font-medium text-gray-700">Número de Parcelas</label>
-                      <input type="number" {...register('iptuNumParcelas')} className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none" placeholder="Ex: 10" />
+                  {/* Bloco IPTU */}
+                  <div className="p-4 bg-gray-50 rounded-xl border border-gray-100 space-y-3">
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        {...register('iptuAtivo')}
+                        id="iptuAtivo"
+                        className="w-4 h-4 text-[#F47B20] border-gray-300 rounded focus:ring-[#F47B20]"
+                      />
+                      <label htmlFor="iptuAtivo" className="text-sm font-semibold text-[#1E2732]">
+                        Ativar cobrança automática de IPTU
+                      </label>
                     </div>
-                    <div className="space-y-1">
-                      <label className="text-sm font-medium text-gray-700">Mês de Início (1-12)</label>
-                      <select {...register('iptuMesInicio')} className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none">
-                        <option value="1">Janeiro</option>
-                        <option value="2">Fevereiro</option>
-                        <option value="3">Março</option>
-                        <option value="4">Abril</option>
-                        <option value="5">Maio</option>
-                        <option value="6">Junho</option>
-                        <option value="7">Julho</option>
-                        <option value="8">Agosto</option>
-                        <option value="9">Setembro</option>
-                        <option value="10">Outubro</option>
-                        <option value="11">Novembro</option>
-                        <option value="12">Dezembro</option>
-                      </select>
+
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        {...register('iptuPagoPelaAdm')}
+                        id="iptuPagoPelaAdm"
+                        className="w-4 h-4 text-[#F47B20] border-gray-300 rounded focus:ring-[#F47B20]"
+                      />
+                      <label htmlFor="iptuPagoPelaAdm" className="text-sm font-semibold text-[#1E2732]">
+                        IPTU pago pela administração
+                      </label>
                     </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-gray-700">Dia Venc. IPTU</label>
+                        <input
+                          type="number"
+                          min={1}
+                          max={31}
+                          {...register('diaVencimentoIptu')}
+                          className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none bg-white text-sm"
+                          placeholder="Ex: 15"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-gray-700">Parcelas</label>
+                        <input
+                          type="number"
+                          {...register('iptuNumParcelas')}
+                          className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none bg-white text-sm"
+                          placeholder="Ex: 10"
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <label className="text-xs font-medium text-gray-700">Mês Início</label>
+                        <select
+                          {...register('iptuMesInicio')}
+                          className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none bg-white text-sm"
+                        >
+                          <option value="1">Jan</option>
+                          <option value="2">Fev</option>
+                          <option value="3">Mar</option>
+                          <option value="4">Abr</option>
+                          <option value="5">Mai</option>
+                          <option value="6">Jun</option>
+                          <option value="7">Jul</option>
+                          <option value="8">Ago</option>
+                          <option value="9">Set</option>
+                          <option value="10">Out</option>
+                          <option value="11">Nov</option>
+                          <option value="12">Dez</option>
+                        </select>
+                      </div>
+                    </div>
+                    <p className="text-[11px] text-gray-500 italic">
+                      * Se ativado, o IPTU entra na cobrança do inquilino e, quando pago pela administração, gera alertas no vencimento informado.
+                    </p>
                   </div>
-                  <p className="mt-2 text-xs text-gray-500 italic">
-                    * Se ativado, o valor do IPTU será incluído automaticamente nas cobranças geradas para os meses correspondentes.
-                  </p>
                 </div>
               </div>
 

@@ -112,5 +112,11 @@ service cloud.firestore {
     match /notificacoes_enviadas/{docId} {
       allow read, write: if isAuthenticated();
     }
+
+    // Configurações do Sistema (Alertas do Administrador)
+    match /configuracoes_sistema/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isOperadorOrAdmin();
+    }
   }
 }

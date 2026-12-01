@@ -1,13 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { collection, getDocs, updateDoc, doc, query, where, writeBatch, deleteDoc, addDoc } from 'firebase/firestore';
+import { collection, getDocs, updateDoc, setDoc, doc, query, where, writeBatch, deleteDoc, addDoc } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { CheckCircle, Clock, AlertCircle, RefreshCw, Download, Edit2, Trash2, X, Plus, Search } from 'lucide-react';
+import { CheckCircle, Clock, AlertCircle, RefreshCw, Download, Edit2, Trash2, X, Plus, Search, MessageCircle, Paperclip } from 'lucide-react';
 import { format, parseISO } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { pdf } from '@react-pdf/renderer';
 import { InquilinoPDF, ProprietarioPDF } from '../components/PrestacaoContasPDF';
 import { ConfirmDialog, AlertDialog } from '../components/ConfirmDialog';
 import FechamentoComplementarModal from '../components/FechamentoComplementarModal';
+import EnviarWhatsappCobrancaModal from '../components/EnviarWhatsappCobrancaModal';
+import EnviarWhatsappRepasseModal from '../components/EnviarWhatsappRepasseModal';
 import { useForm } from 'react-hook-form';
 
 export interface ItemAdicional {
@@ -50,6 +52,12 @@ export interface Cobranca {
   isComplementar?: boolean;
   complementarRepasseData?: any;
   compensacaoCaucao?: CompensacaoCaucao;
+  boletoAnexadoNome?: string;
+  boletoAnexadoEm?: string;
+  whatsappEnviado?: boolean;
+  whatsappEnviadoEm?: string;
+  whatsappDestinatarioNome?: string;
+  whatsappDestinatarioNumero?: string;
 }
 
 export interface Repasse {
@@ -78,6 +86,11 @@ export interface Repasse {
   beneficiarioTipo?: 'proprietario' | 'inquilino';
   inquilinoId?: string;
   compensacaoCaucao?: CompensacaoCaucao;
+  whatsappEnviado?: boolean;
+  whatsappEnviadoEm?: string;
+  whatsappDestinatarioNome?: string;
+  whatsappDestinatarioNumero?: string;
+  whatsappComprovantesEnviados?: string[];
 }
 
 export interface DespesaAvulsa {
@@ -115,6 +128,8 @@ export default function Financeiro() {
   // Modals state
   const [confirmAction, setConfirmAction] = useState<{ title: string, message: string, onConfirm: () => void } | null>(null);
   const [alertMessage, setAlertMessage] = useState<{ title: string, message: string } | null>(null);
+  const [whatsappTarget, setWhatsappTarget] = useState<{ cobranca: Cobranca; file?: File | null } | null>(null);
+  const [whatsappRepasseTarget, setWhatsappRepasseTarget] = useState<{ repasse: Repasse; file?: File | null } | null>(null);
   
   // Edit Cobranca state
   const [editingCobranca, setEditingCobranca] = useState<Cobranca | null>(null);
@@ -553,6 +568,22 @@ export default function Financeiro() {
             batch.set(repasseRef, repasseData);
           }
 
+          if (latestCobranca.mesReferencia && latestCobranca.mesReferencia.includes('/')) {
+            const [mesRefNum, anoRefNum] = latestCobranca.mesReferencia.split('/');
+            const fechamentoId = `${latestCobranca.contratoId}_${mesRefNum.padStart(2, '0')}_${anoRefNum}`;
+            batch.set(
+              doc(db, 'fechamentos_mensais', fechamentoId),
+              {
+                contratoId: latestCobranca.contratoId,
+                mesReferencia: latestCobranca.mesReferencia,
+                passo1_prestacao_inquilino: true,
+                passo4_identificar_pagamento: true,
+                updatedAt: new Date().toISOString(),
+              },
+              { merge: true }
+            );
+          }
+
           await batch.commit();
           setConfirmAction(null);
           fetchData();
@@ -569,10 +600,29 @@ export default function Financeiro() {
       message: 'Confirma que o repasse foi transferido para o proprietário?',
       onConfirm: async () => {
         try {
+          const nowIso = new Date().toISOString();
           await updateDoc(doc(db, 'repasses', repasseId), {
             status: 'Pago',
-            dataRepasse: new Date().toISOString()
+            dataRepasse: nowIso
           });
+
+          const targetRepasse = repasses.find(r => r.id === repasseId);
+          if (targetRepasse?.contratoId && targetRepasse?.mesReferencia?.includes('/')) {
+            const [mesRefNum, anoRefNum] = targetRepasse.mesReferencia.split('/');
+            const fechamentoId = `${targetRepasse.contratoId}_${mesRefNum.padStart(2, '0')}_${anoRefNum}`;
+            await setDoc(
+              doc(db, 'fechamentos_mensais', fechamentoId),
+              {
+                contratoId: targetRepasse.contratoId,
+                mesReferencia: targetRepasse.mesReferencia,
+                passo7_prestacao_proprietario: true,
+                passo8_repasse_proprietario: true,
+                updatedAt: nowIso,
+              },
+              { merge: true }
+            );
+          }
+
           setConfirmAction(null);
           fetchData();
         } catch (error) {
@@ -893,7 +943,7 @@ export default function Financeiro() {
                     filteredCobrancas.map(cob => (
                       <tr key={cob.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                         <td className="p-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <p className="font-medium text-[#1E2732]">{inquilinos[cob.inquilinoId]?.nome || 'Desconhecido'}</p>
                             {cob.isComplementar && (
                               <span className="text-[10px] bg-orange-100 text-[#F47B20] font-bold px-1.5 py-0.5 rounded-full uppercase">
@@ -905,14 +955,26 @@ export default function Financeiro() {
                                 Caução Compensada
                               </span>
                             )}
+                            {cob.whatsappEnviado && (
+                              <span
+                                className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full uppercase inline-flex items-center gap-1"
+                                title={`Enviado para ${cob.whatsappDestinatarioNome || ''} (${cob.whatsappDestinatarioNumero || ''})${cob.whatsappEnviadoEm ? ` em ${format(new Date(cob.whatsappEnviadoEm), 'dd/MM/yyyy HH:mm')}` : ''}`}
+                              >
+                                <MessageCircle size={10} />
+                                WhatsApp Enviado
+                              </span>
+                            )}
                           </div>
-                          <p className="text-xs text-gray-500">CT: {contratos[cob.contratoId]?.codigo}</p>
+                          <p className="text-xs text-gray-500">
+                            CT: {contratos[cob.contratoId]?.codigo}
+                            {cob.boletoAnexadoNome ? ` • Boleto: ${cob.boletoAnexadoNome}` : ''}
+                          </p>
                         </td>
                         <td className="p-4 text-sm text-gray-600">{cob.mesReferencia}</td>
                         <td className="p-4 text-sm text-gray-600">{format(new Date(cob.dataVencimento), 'dd/MM/yyyy')}</td>
                         <td className="p-4 font-bold text-[#1E2732]">{formatCurrency(cob.valorTotal)}</td>
                         <td className="p-4">{getStatusBadge(cob.status)}</td>
-                        <td className="p-4 text-right space-x-2">
+                        <td className="p-4 text-right space-x-1 whitespace-nowrap">
                           <button 
                             onClick={() => downloadInquilinoPDF(cob)}
                             disabled={baixandoPdf === cob.id}
@@ -920,6 +982,35 @@ export default function Financeiro() {
                             title="Baixar Prestação de Contas"
                           >
                             <Download size={18} />
+                          </button>
+                          <label
+                            className="inline-flex p-2 text-gray-500 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors cursor-pointer"
+                            title="Anexar Boleto PDF e Conferir Envio WhatsApp"
+                          >
+                            <Paperclip size={18} />
+                            <input
+                              type="file"
+                              accept=".pdf,application/pdf"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] || null;
+                                e.target.value = '';
+                                if (file) {
+                                  setWhatsappTarget({ cobranca: cob, file });
+                                }
+                              }}
+                            />
+                          </label>
+                          <button
+                            onClick={() => setWhatsappTarget({ cobranca: cob, file: null })}
+                            className={`p-2 rounded-lg transition-colors ${
+                              cob.whatsappEnviado
+                                ? 'text-green-600 hover:bg-green-50'
+                                : 'text-gray-500 hover:text-green-600 hover:bg-green-50'
+                            }`}
+                            title={cob.whatsappEnviado ? 'Reenviar / Conferir WhatsApp' : 'Conferir e Enviar WhatsApp'}
+                          >
+                            <MessageCircle size={18} />
                           </button>
                           <button 
                             onClick={() => openEditCobranca(cob)}
@@ -966,10 +1057,22 @@ export default function Financeiro() {
                   {filteredRepasses.length === 0 ? (
                     <tr><td colSpan={7} className="p-8 text-center text-gray-500">Nenhum repasse encontrado para o período.</td></tr>
                   ) : (
-                    filteredRepasses.map(rep => (
+                    filteredRepasses.map(rep => {
+                      const resumoEnvio = (rep.whatsappComprovantesEnviados || [])
+                        .map(id => {
+                          if (id === 'comprovante_repasse') return 'Repasse';
+                          if (id === 'comprovante_condominio') return 'Cond.';
+                          if (id === 'comprovante_iptu') return 'IPTU';
+                          if (id === 'prestacao_proprietario') return 'Prestação';
+                          return '';
+                        })
+                        .filter(Boolean)
+                        .join(' + ');
+
+                      return (
                       <tr key={rep.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
                         <td className="p-4">
-                          <div className="flex items-center gap-2">
+                          <div className="flex flex-wrap items-center gap-2">
                             <p className="font-medium text-[#1E2732]">
                               {rep.isDevolucaoInquilino
                                 ? `Devolução Inquilino: ${inquilinos[rep.inquilinoId || '']?.nome || 'Inquilino'}`
@@ -985,6 +1088,15 @@ export default function Financeiro() {
                                 Caução
                               </span>
                             )}
+                            {rep.whatsappEnviado && (
+                              <span
+                                className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full uppercase inline-flex items-center gap-1"
+                                title={`Enviado para ${rep.whatsappDestinatarioNome || ''} (${rep.whatsappDestinatarioNumero || ''})${rep.whatsappEnviadoEm ? ` em ${format(new Date(rep.whatsappEnviadoEm), 'dd/MM/yyyy HH:mm')}` : ''}${resumoEnvio ? ` • Itens: ${resumoEnvio}` : ''}`}
+                              >
+                                <MessageCircle size={10} />
+                                {resumoEnvio ? `Whats: ${resumoEnvio}` : 'WhatsApp Enviado'}
+                              </span>
+                            )}
                           </div>
                           <p className="text-xs text-gray-500">CT: {contratos[rep.contratoId]?.codigo}</p>
                         </td>
@@ -993,7 +1105,7 @@ export default function Financeiro() {
                         <td className="p-4 text-sm text-red-500">-{formatCurrency(rep.taxaAdministracao)}</td>
                         <td className="p-4 font-bold text-[#1E2732]">{formatCurrency(rep.valorLiquido)}</td>
                         <td className="p-4">{getStatusBadge(rep.status)}</td>
-                        <td className="p-4 text-right space-x-2">
+                        <td className="p-4 text-right space-x-1 whitespace-nowrap">
                           <button 
                             onClick={() => downloadProprietarioPDF(rep)}
                             disabled={baixandoPdf === rep.id}
@@ -1002,6 +1114,39 @@ export default function Financeiro() {
                           >
                             <Download size={18} />
                           </button>
+                          {!rep.isDevolucaoInquilino && (
+                            <>
+                              <label
+                                className="inline-flex p-2 text-gray-500 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors cursor-pointer"
+                                title="Anexar Comprovante de Transferência e Conferir Envio WhatsApp"
+                              >
+                                <Paperclip size={18} />
+                                <input
+                                  type="file"
+                                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                                  className="hidden"
+                                  onChange={(e) => {
+                                    const file = e.target.files?.[0] || null;
+                                    e.target.value = '';
+                                    if (file) {
+                                      setWhatsappRepasseTarget({ repasse: rep, file });
+                                    }
+                                  }}
+                                />
+                              </label>
+                              <button
+                                onClick={() => setWhatsappRepasseTarget({ repasse: rep, file: null })}
+                                className={`p-2 rounded-lg transition-colors ${
+                                  rep.whatsappEnviado
+                                    ? 'text-green-600 hover:bg-green-50'
+                                    : 'text-gray-500 hover:text-green-600 hover:bg-green-50'
+                                }`}
+                                title={rep.whatsappEnviado ? 'Reenviar / Conferir Comprovantes no WhatsApp' : 'Conferir Comprovantes e Enviar WhatsApp'}
+                              >
+                                <MessageCircle size={18} />
+                              </button>
+                            </>
+                          )}
                           <button 
                             onClick={() => openEditRepasse(rep)}
                             className="p-2 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
@@ -1026,7 +1171,8 @@ export default function Financeiro() {
                           )}
                         </td>
                       </tr>
-                    ))
+                    );
+                    })
                   )}
                 </tbody>
               </table>
@@ -1648,6 +1794,36 @@ export default function Financeiro() {
         proprietarios={proprietarios}
         mesGeracao={selectedMonth}
         anoGeracao={selectedYear}
+      />
+
+      <EnviarWhatsappCobrancaModal
+        isOpen={!!whatsappTarget}
+        onClose={() => setWhatsappTarget(null)}
+        onSuccess={() => {
+          setWhatsappTarget(null);
+          fetchData();
+        }}
+        cobranca={whatsappTarget?.cobranca || null}
+        contrato={whatsappTarget ? contratos[whatsappTarget.cobranca.contratoId] : null}
+        inquilino={whatsappTarget ? inquilinos[whatsappTarget.cobranca.inquilinoId] : null}
+        imovel={whatsappTarget ? imoveis[contratos[whatsappTarget.cobranca.contratoId]?.imovelId] : null}
+        initialBoletoFile={whatsappTarget?.file || null}
+      />
+
+      <EnviarWhatsappRepasseModal
+        isOpen={!!whatsappRepasseTarget}
+        onClose={() => setWhatsappRepasseTarget(null)}
+        onSuccess={() => {
+          setWhatsappRepasseTarget(null);
+          fetchData();
+        }}
+        repasse={whatsappRepasseTarget?.repasse || null}
+        cobranca={whatsappRepasseTarget ? cobrancas.find(c => c.id === whatsappRepasseTarget.repasse.cobrancaId) : undefined}
+        contrato={whatsappRepasseTarget ? contratos[whatsappRepasseTarget.repasse.contratoId] : null}
+        proprietario={whatsappRepasseTarget ? proprietarios[whatsappRepasseTarget.repasse.proprietarioId] : null}
+        inquilino={whatsappRepasseTarget ? inquilinos[contratos[whatsappRepasseTarget.repasse.contratoId]?.inquilinoId] : null}
+        imovel={whatsappRepasseTarget ? imoveis[contratos[whatsappRepasseTarget.repasse.contratoId]?.imovelId] : null}
+        initialRepasseFile={whatsappRepasseTarget?.file || null}
       />
     </div>
   );

@@ -6,6 +6,7 @@ import { useForm } from 'react-hook-form';
 import { format, differenceInDays, parseISO, setYear, getYear, isBefore, addYears, isAfter, subMonths } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { syncBackendSchedulerFromFirestore } from '../lib/operationalAlerts';
 
 interface Contrato {
   id: string;
@@ -148,6 +149,7 @@ export default function Contratos() {
       reset();
       setEditingId(null);
       fetchData();
+      void syncBackendSchedulerFromFirestore();
     } catch (error) {
       handleFirestoreError(error, editingId ? OperationType.UPDATE : OperationType.CREATE, 'contratos');
     }
@@ -173,6 +175,7 @@ export default function Contratos() {
       await deleteDoc(doc(db, 'contratos', confirmDelete));
       setConfirmDelete(null);
       fetchData();
+      void syncBackendSchedulerFromFirestore();
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, `contratos/${confirmDelete}`);
     }

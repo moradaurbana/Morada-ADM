@@ -10,6 +10,8 @@
         "rgInscricao": { "type": "string", "description": "RG ou Inscrição Estadual" },
         "endereco": { "type": "string", "description": "Endereço completo" },
         "telefone": { "type": "string", "description": "Telefone / WhatsApp" },
+        "nomeFinanceiro": { "type": "string", "description": "Nome do responsável / saudação WhatsApp" },
+        "whatsappFinanceiro": { "type": "string", "description": "WhatsApp específico para recebimento de repasses" },
         "email": { "type": "string", "format": "email" },
         "dadosBancarios": { "type": "string", "description": "Banco, Agência, Conta, PIX" },
         "tipoPessoa": { "type": "string", "enum": ["PF", "PJ"] },
@@ -25,6 +27,8 @@
         "nome": { "type": "string", "description": "Nome completo ou Razão Social" },
         "documento": { "type": "string", "description": "CPF ou CNPJ" },
         "telefone": { "type": "string", "description": "Telefone / WhatsApp" },
+        "nomeFinanceiro": { "type": "string", "description": "Nome do responsável pelo pagamento / saudação WhatsApp" },
+        "whatsappFinanceiro": { "type": "string", "description": "WhatsApp específico do responsável financeiro" },
         "email": { "type": "string", "format": "email" },
         "profissao": { "type": "string" },
         "tipoGarantia": { "type": "string", "enum": ["Fiador", "Seguro Fiança", "Caução", "Sem Garantia"] },
@@ -48,9 +52,12 @@
         "vagas": { "type": "number" },
         "valorLocacao": { "type": "number" },
         "valorCondominio": { "type": "number" },
+        "condominioPagoPelaAdm": { "type": "boolean", "description": "Indica se o condomínio é pago pela administração" },
+        "diaVencimentoCondominio": { "type": "number", "description": "Dia do mês (1-31) do vencimento do condomínio" },
         "valorIptu": { "type": "number" },
         "iptuAtivo": { "type": "boolean" },
         "iptuPagoPelaAdm": { "type": "boolean", "description": "Indica se o IPTU é pago pela administração" },
+        "diaVencimentoIptu": { "type": "number", "description": "Dia do mês (1-31) do vencimento do IPTU" },
         "iptuNumParcelas": { "type": "number" },
         "iptuMesInicio": { "type": "number" },
         "caracteristicas": { "type": "string" },
@@ -101,6 +108,12 @@
         "valorTotal": { "type": "number" },
         "status": { "type": "string", "enum": ["Pendente", "Pago", "Atrasado"] },
         "dataPagamento": { "type": "string", "format": "date-time" },
+        "boletoAnexadoNome": { "type": "string" },
+        "boletoAnexadoEm": { "type": "string", "format": "date-time" },
+        "whatsappEnviado": { "type": "boolean" },
+        "whatsappEnviadoEm": { "type": "string", "format": "date-time" },
+        "whatsappDestinatarioNome": { "type": "string" },
+        "whatsappDestinatarioNumero": { "type": "string" },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["contratoId", "inquilinoId", "mesReferencia", "dataVencimento", "valorTotal", "status", "createdAt"]
@@ -120,6 +133,11 @@
         "valorLiquido": { "type": "number" },
         "status": { "type": "string", "enum": ["Pendente", "Pago"] },
         "dataRepasse": { "type": "string", "format": "date-time" },
+        "whatsappEnviado": { "type": "boolean" },
+        "whatsappEnviadoEm": { "type": "string", "format": "date-time" },
+        "whatsappDestinatarioNome": { "type": "string" },
+        "whatsappDestinatarioNumero": { "type": "string" },
+        "whatsappComprovantesEnviados": { "type": "array", "items": { "type": "string" } },
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["contratoId", "proprietarioId", "cobrancaId", "mesReferencia", "valorRecebido", "valorLiquido", "status", "createdAt"]
@@ -135,6 +153,50 @@
         "createdAt": { "type": "string", "format": "date-time" }
       },
       "required": ["email", "role", "createdAt"]
+    },
+    "NotificacaoEnviada": {
+      "title": "NotificacaoEnviada",
+      "description": "Histórico de envios e tentativas de envio via WhatsApp (auditoria)",
+      "type": "object",
+      "properties": {
+        "tipo": { "type": "string", "enum": ["whatsapp_cobranca_inquilino", "whatsapp_repasse_proprietario", "whatsapp_alerta_admin"] },
+        "status": { "type": "string", "enum": ["sucesso", "parcial", "erro"] },
+        "contratoId": { "type": "string" },
+        "contratoCodigo": { "type": "string" },
+        "cobrancaId": { "type": "string" },
+        "repasseId": { "type": "string" },
+        "inquilinoId": { "type": "string" },
+        "proprietarioId": { "type": "string" },
+        "mesReferencia": { "type": "string" },
+        "destinatarioNome": { "type": "string" },
+        "destinatarioNumero": { "type": "string" },
+        "arquivosEnviados": { "type": "array", "items": { "type": "string" } },
+        "comprovantesIncluidos": { "type": "array", "items": { "type": "string" } },
+        "erroMensagem": { "type": "string" },
+        "enviadoEm": { "type": "string", "format": "date-time" },
+        "enviadoPor": { "type": "string" }
+      },
+      "required": ["tipo", "destinatarioNome", "destinatarioNumero", "enviadoEm", "enviadoPor"]
+    },
+    "ConfiguracaoAlertaAdmin": {
+      "title": "ConfiguracaoAlertaAdmin",
+      "description": "Configurações de alertas operacionais e envio de WhatsApp para o administrador",
+      "type": "object",
+      "properties": {
+        "adminNome": { "type": "string" },
+        "adminWhatsapp": { "type": "string" },
+        "antecedenciaPreparoPrestacaoDias": { "type": "number" },
+        "antecedenciaEnvioInquilinoDias": { "type": "number" },
+        "antecedenciaContasDias": { "type": "number" },
+        "autoDisparoAoAcessar": { "type": "boolean" },
+        "agendadorAtivo": { "type": "boolean" },
+        "horarioDisparoDiario": { "type": "string", "description": "HH:mm no fuso America/Sao_Paulo" },
+        "antecedenciaBackendDias": { "type": "number" },
+        "ultimoDisparoData": { "type": "string", "description": "YYYY-MM-DD do último disparo automático" },
+        "ultimoDisparoEm": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["adminNome", "adminWhatsapp"]
     }
   },
   "firestore": {
@@ -165,6 +227,14 @@
     "/usuarios/{usuarioId}": {
       "schema": { "$ref": "#/entities/Usuario" },
       "description": "Coleção de usuários do sistema"
+    },
+    "/notificacoes_enviadas/{notificacaoId}": {
+      "schema": { "$ref": "#/entities/NotificacaoEnviada" },
+      "description": "Log de auditoria das mensagens enviadas via WhatsApp"
+    },
+    "/configuracoes_sistema/{configId}": {
+      "schema": { "$ref": "#/entities/ConfiguracaoAlertaAdmin" },
+      "description": "Configurações globais de alertas e automações do sistema"
     }
   }
 }

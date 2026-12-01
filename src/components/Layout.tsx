@@ -1,5 +1,5 @@
-import React from 'react';
-import { Outlet, NavLink } from 'react-router-dom';
+import React, { useEffect, useRef } from 'react';
+import { Outlet, NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../contexts/AuthContext';
 import { 
   LayoutDashboard, 
@@ -18,6 +18,9 @@ import {
   CalendarCheck
 } from 'lucide-react';
 import { cn } from '../lib/utils';
+import EvolutionStatusWidget from './EvolutionStatusWidget';
+import NotificationsBell from './NotificationsBell';
+import { syncBackendSchedulerFromFirestore, triggerAutoDailyAdminAlertsIfDue } from '../lib/operationalAlerts';
 
 import { LOGOS } from '../constants/images';
 
@@ -25,6 +28,16 @@ export default function Layout() {
   const { user, logout } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const [logoError, setLogoError] = React.useState(false);
+  const location = useLocation();
+  const autoCheckTriggeredRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    if (user?.uid && autoCheckTriggeredRef.current !== user.uid) {
+      autoCheckTriggeredRef.current = user.uid;
+      void syncBackendSchedulerFromFirestore();
+      void triggerAutoDailyAdminAlertsIfDue();
+    }
+  }, [user?.uid]);
 
   const logoPath = LOGOS.logo;
 
@@ -42,16 +55,10 @@ export default function Layout() {
     { to: '/manutencao', icon: Settings, label: 'Manutenção' },
   ];
 
+  const currentNav = navItems.find(item => item.to === location.pathname);
+
   return (
     <div className="min-h-screen bg-[#f5f5f5] flex">
-      {/* Mobile Menu Button */}
-      <button 
-        className="lg:hidden fixed top-4 left-4 z-50 p-2 bg-white rounded-md shadow-md"
-        onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
-      >
-        {isMobileMenuOpen ? <X size={24} /> : <Menu size={24} />}
-      </button>
-
       {/* Sidebar */}
       <aside className={cn(
         "fixed lg:static inset-y-0 left-0 z-40 w-64 bg-[#1E2732] text-white transition-transform duration-300 ease-in-out transform",
@@ -123,6 +130,31 @@ export default function Layout() {
 
       {/* Main Content */}
       <main className="flex-1 flex flex-col min-w-0 overflow-hidden">
+        <header className="bg-white border-b border-gray-200 px-4 lg:px-8 h-14 flex items-center justify-between gap-3 shrink-0">
+          <div className="flex items-center gap-3 min-w-0">
+            <button 
+              type="button"
+              className="lg:hidden p-1.5 text-gray-600 hover:bg-gray-100 rounded-lg transition-colors"
+              onClick={() => setIsMobileMenuOpen(!isMobileMenuOpen)}
+              aria-label="Abrir menu"
+            >
+              {isMobileMenuOpen ? <X size={20} /> : <Menu size={20} />}
+            </button>
+            <div className="flex items-center gap-2 text-xs text-gray-500 min-w-0">
+              <span className="font-semibold text-[#1E2732] hidden sm:inline">Morada Urbana</span>
+              <span className="text-gray-300 hidden sm:inline">/</span>
+              <span className="font-medium text-gray-700 truncate">
+                {currentNav?.label || 'Painel'}
+              </span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            <NotificationsBell />
+            <EvolutionStatusWidget variant="header" className="shrink-0" />
+          </div>
+        </header>
+
         <div className="flex-1 overflow-y-auto p-4 lg:p-8 flex flex-col">
           <Outlet />
         </div>
