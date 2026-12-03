@@ -258,7 +258,7 @@ export default function EnviarWhatsappCobrancaModal({
     let cancelled = false;
 
     const nomePadrao = (inquilino?.nomeFinanceiro || inquilino?.nome || '').trim();
-    const numeroPadrao = (inquilino?.whatsappFinanceiro || inquilino?.telefone || '').trim();
+    const numeroPadrao = (inquilino?.whatsappGrupo || inquilino?.whatsappFinanceiro || inquilino?.telefone || '').trim();
 
     setDestinatarioNome(nomePadrao);
     setDestinatarioNumero(numeroPadrao);

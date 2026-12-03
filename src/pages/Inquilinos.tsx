@@ -12,11 +12,12 @@ interface Inquilino {
   telefone: string;
   email: string;
   profissao: string;
-  tipoGarantia: 'Fiador' | 'Seguro Fiança' | 'Caução' | 'Sem Garantia';
+  tipoGarantia: 'Fiador' | 'Seguro Fiança' | 'Caução' | 'Sem Garantia' | 'Título de capitalização';
   dadosGarantia: string;
   enderecoAnterior: string;
   nomeFinanceiro?: string;
   whatsappFinanceiro?: string;
+  whatsappGrupo?: string;
   createdAt: string;
 }
 
@@ -261,6 +262,14 @@ export default function Inquilinos() {
                       <input
                         {...register('whatsappFinanceiro')}
                         placeholder="Se vazio, usa o telefone principal"
+                        className="w-full p-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none"
+                      />
+                    </div>
+                    <div className="space-y-1 md:col-span-2">
+                      <label className="text-xs font-medium text-gray-700">ID do Grupo do WhatsApp (Opcional - ex: 1203630...@@g.us)</label>
+                      <input
+                        {...register('whatsappGrupo')}
+                        placeholder="Se preenchido, os disparos irão para este grupo em vez do número particular"
                         className="w-full p-2 text-sm bg-white border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none"
                       />
                     </div>
