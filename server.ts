@@ -147,9 +147,12 @@ function describeNetworkError(error: unknown, targetUrl: URL): string {
 }
 
 function normalizeWhatsAppNumber(raw: string): string | null {
-  const digits = String(raw || '').replace(/\D/g, '');
+  const trimmed = String(raw || '').trim();
+  if (trimmed.endsWith('@g.us')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/\D/g, '');
   if (!digits) return null;
-  // Se tiver 10 ou 11 dígitos (DDD + número BR sem DDI), adiciona 55
   const withCountry = (digits.length === 10 || digits.length === 11) ? `55${digits}` : digits;
   if (withCountry.length < 12 || withCountry.length > 15) return null;
   return withCountry;

@@ -171,9 +171,13 @@ function sanitizeString(val: unknown, maxLen = 250): string {
 }
 
 function normalizeWhatsAppNumber(raw: string): string | null {
-  const digits = String(raw || '').replace(/\D/g, '');
+  const trimmed = String(raw || '').trim();
+  if (trimmed.endsWith('@g.us')) {
+    return trimmed;
+  }
+  const digits = trimmed.replace(/\D/g, '');
   if (!digits) return null;
-  const withCountry = digits.length === 10 || digits.length === 11 ? `55${digits}` : digits;
+  const withCountry = (digits.length === 10 || digits.length === 11) ? `55${digits}` : digits;
   if (withCountry.length < 12 || withCountry.length > 15) return null;
   return withCountry;
 }
