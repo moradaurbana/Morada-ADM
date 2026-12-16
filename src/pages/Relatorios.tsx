@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from 'react';
 import { collection, getDocs, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
-import { FileText, Download, Search } from 'lucide-react';
+import { FileText, Download, Search, Loader2, RefreshCw } from 'lucide-react';
 import { Document, Page, Text, View, StyleSheet, PDFDownloadLink, Image } from '@react-pdf/renderer';
 import { LOGOS } from '../constants/images';
+import { DimobPDF } from '../components/DimobPDF';
 
 const logo1Path = LOGOS.logo1;
 
@@ -280,6 +281,71 @@ export default function Relatorios() {
   const [activePessoaId, setActivePessoaId] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
   const [filtroCampo, setFiltroCampo] = useState<'todos' | 'nome' | 'documento' | 'contrato' | 'endereco'>('todos');
+
+  const [dimobDados, setDimobDados] = useState<any[]>([]);
+  const [loadingDimob, setLoadingDimob] = useState(false);
+
+  const gerarDimob = async () => {
+    try {
+      setLoadingDimob(true);
+      const q = query(
+        collection(db, 'repasses'),
+        where('status', '==', 'Pago')
+      );
+      const snap = await getDocs(q);
+      const allRepasses = snap.docs.map(d => d.data());
+      const filtrados = allRepasses.filter(r => r.mesReferencia && r.mesReferencia.endsWith(anoBase.toString()));
+
+      const porContrato: Record<string, any> = {};
+      filtrados.forEach(r => {
+        const contrato = contratos.find(c => c.id === r.contratoId);
+        const proprietario = proprietarios.find(p => p.id === contrato?.proprietarioId);
+        const inquilino = inquilinos.find(i => i.id === contrato?.inquilinoId);
+
+        // Ignora registros de teste ou órfãos que não possuem contrato, proprietário ou inquilino válidos
+        if (!contrato || !proprietario || !inquilino) {
+          return;
+        }
+
+        if (!porContrato[r.contratoId]) {
+          porContrato[r.contratoId] = {
+            contratoId: r.contratoId,
+            contratoCodigo: contrato?.codigo || 'N/A',
+            proprietarioNome: proprietario?.nome,
+            inquilinoNome: inquilino?.nome,
+            totalRendimento: 0,
+            totalComissao: 0,
+            meses: []
+          };
+        }
+        const rendimentoBruto = Number(r.valorAluguel || r.valorRecebido || 0);
+        porContrato[r.contratoId].totalRendimento += rendimentoBruto;
+
+        let comissaoRepasse = Number(r.taxaAdministracao || 0);
+        if (Array.isArray(r.itensAdicionais)) {
+          r.itensAdicionais.forEach((item: any) => {
+            if (item.paraDimob) {
+              comissaoRepasse += Number(item.valor || 0);
+            }
+          });
+        }
+        porContrato[r.contratoId].totalComissao += comissaoRepasse;
+        porContrato[r.contratoId].meses.push(r);
+      });
+
+      setDimobDados(Object.values(porContrato));
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, 'dimob_gerar');
+    } finally {
+      setLoadingDimob(false);
+    }
+  };
+
+  useEffect(() => {
+    if (tipo === 'dimob') {
+      gerarDimob();
+    }
+  }, [tipo, anoBase, contratos, proprietarios, inquilinos]);
 
   useEffect(() => {
     fetchBaseData();
@@ -579,15 +645,76 @@ export default function Relatorios() {
         )}
 
         {tipo === 'dimob' && (
-          <div className="border-t border-gray-100 pt-6 text-center">
-            <h3 className="text-lg font-semibold text-[#1E2732] mb-4">DIMOB - {anoBase}</h3>
-            <p className="text-gray-500 mb-6">A geração do arquivo DIMOB requer a consolidação de todos os contratos e repasses do ano.</p>
-            <button 
-              className="bg-[#F47B20] text-white px-6 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors font-medium"
-              onClick={() => alert('Funcionalidade de geração DIMOB em desenvolvimento.')}
-            >
-              Gerar Arquivo DIMOB
-            </button>
+          <div className="border-t border-gray-100 pt-6 space-y-6">
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
+              <div>
+                <h3 className="text-lg font-semibold text-[#1E2732]">Declaração DIMOB — Ano Base {anoBase}</h3>
+                <p className="text-xs text-gray-500">Consolidação automática de contratos, locadores, locatários e rendimentos tributáveis do ano.</p>
+              </div>
+              <div className="flex items-center gap-3">
+                <button 
+                  onClick={gerarDimob}
+                  disabled={loadingDimob}
+                  className="px-4 py-2 bg-gray-100 text-gray-700 rounded-xl hover:bg-gray-200 text-sm font-medium transition-colors flex items-center gap-2"
+                >
+                  {loadingDimob ? <Loader2 size={16} className="animate-spin" /> : <RefreshCw size={16} />}
+                  Atualizar Dados
+                </button>
+                {dimobDados.length > 0 && (
+                  <PDFDownloadLink
+                    document={<DimobPDF ano={anoBase} itensDimob={dimobDados} />}
+                    fileName={`DIMOB_${anoBase}_Consolidado.pdf`}
+                    className="px-5 py-2.5 bg-[#F47B20] text-white rounded-xl hover:bg-[#d96a1b] text-sm font-bold transition-colors flex items-center gap-2 shadow-sm"
+                  >
+                    {/* @ts-ignore */}
+                    {({ loading }) => (loading ? 'Gerando PDF...' : <><Download size={16} /> Baixar Relatório DIMOB (PDF)</>)}
+                  </PDFDownloadLink>
+                )}
+              </div>
+            </div>
+
+            {loadingDimob ? (
+              <div className="py-12 text-center text-gray-500 flex items-center justify-center gap-2">
+                <Loader2 size={20} className="animate-spin text-[#F47B20]" />
+                Calculando consolidação DIMOB...
+              </div>
+            ) : dimobDados.length === 0 ? (
+              <div className="p-8 text-center bg-gray-50 rounded-2xl border border-gray-100 text-gray-500 text-sm">
+                Nenhum repasse pago encontrado para o ano base {anoBase}.
+              </div>
+            ) : (
+              <div className="overflow-x-auto border border-gray-200 rounded-xl">
+                <table className="w-full text-left border-collapse text-xs">
+                  <thead>
+                    <tr className="bg-gray-100 text-gray-700 uppercase tracking-wider font-bold border-b border-gray-200">
+                      <th className="p-3">Contrato</th>
+                      <th className="p-3">Locador (Proprietário)</th>
+                      <th className="p-3">Locatário (Inquilino)</th>
+                      <th className="p-3 text-right">Rendimento Bruto</th>
+                      <th className="p-3 text-right">Comissão Imobiliária</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-gray-600">
+                    {dimobDados.map((item, idx) => (
+                      <tr key={idx} className="hover:bg-gray-50">
+                        <td className="p-3 font-semibold text-[#1E2732]">{item.contratoCodigo}</td>
+                        <td className="p-3">{item.proprietarioNome}</td>
+                        <td className="p-3">{item.inquilinoNome}</td>
+                        <td className="p-3 text-right font-medium">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.totalRendimento)}</td>
+                        <td className="p-3 text-right font-medium text-[#F47B20]">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(item.totalComissao)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot>
+                    <tr className="bg-gray-50 font-bold text-gray-800 border-t border-gray-200">
+                      <td colSpan={3} className="p-3 text-right uppercase">Totais Consolidados:</td>
+                      <td className="p-3 text-right">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(dimobDados.reduce((acc, i) => acc + i.totalRendimento, 0))}</td>
+                      <td className="p-3 text-right text-[#F47B20]">{new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(dimobDados.reduce((acc, i) => acc + i.totalComissao, 0))}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </div>
         )}
       </div>

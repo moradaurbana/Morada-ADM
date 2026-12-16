@@ -19,6 +19,7 @@ export interface ItemAdicional {
   tipo: 'acrescimo' | 'desconto' | 'despesa_proprietario' | 'nenhum' | 'credito' | 'debito';
   fazParteCondominio?: boolean;
   natureza?: 'credito' | 'debito';
+  paraDimob?: boolean;
 }
 
 export interface CompensacaoCaucao {
@@ -1631,6 +1632,20 @@ export default function Financeiro() {
                           className="rounded text-[#F47B20] focus:ring-[#F47B20]"
                         />
                         <label htmlFor={`condo-${item.id}`} className="text-[10px] leading-tight text-gray-600 font-medium">Boleto Cond.</label>
+                      </div>
+                      <div className="flex items-center gap-1 h-10 px-2 border border-orange-200 rounded-lg bg-orange-50/70 flex-shrink-0" title="Atribuir este valor como comissão/taxa para o relatório DIMOB">
+                        <input 
+                          type="checkbox" 
+                          id={`dimob-${item.id}`}
+                          checked={item.paraDimob || false}
+                          onChange={(e) => {
+                            const newItens = [...editingItensRepasse];
+                            newItens[index].paraDimob = e.target.checked;
+                            setEditingItensRepasse(newItens);
+                          }}
+                          className="rounded text-[#F47B20] focus:ring-[#F47B20]"
+                        />
+                        <label htmlFor={`dimob-${item.id}`} className="text-[10px] leading-tight text-orange-800 font-bold">DIMOB</label>
                       </div>
                       <button 
                         type="button" 
