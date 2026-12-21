@@ -17,7 +17,9 @@ import {
   Wrench,
   CalendarCheck,
   Briefcase,
-  ShieldCheck
+  ShieldCheck,
+  ClipboardCheck,
+  ChevronDown,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import EvolutionStatusWidget from './EvolutionStatusWidget';
@@ -31,6 +33,9 @@ export default function Layout() {
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const [logoError, setLogoError] = React.useState(false);
   const location = useLocation();
+  const [onboardingOpen, setOnboardingOpen] = React.useState(() =>
+    location.pathname.startsWith('/onboarding')
+  );
   const autoCheckTriggeredRef = useRef<string | null>(null);
 
   useEffect(() => {
@@ -40,6 +45,12 @@ export default function Layout() {
       void triggerAutoDailyAdminAlertsIfDue();
     }
   }, [canOperate, user?.uid]);
+
+  useEffect(() => {
+    if (location.pathname.startsWith('/onboarding')) {
+      setOnboardingOpen(true);
+    }
+  }, [location.pathname]);
 
   const logoPath = LOGOS.logo;
 
@@ -59,7 +70,18 @@ export default function Layout() {
     ...(isAdmin ? [{ to: '/usuarios', icon: ShieldCheck, label: 'Usuários' }] : []),
   ];
 
-  const currentNav = navItems.find(item => item.to === location.pathname);
+  const onboardingSubItems = [
+    { to: '/onboarding?tab=links', tab: 'links', label: 'Links e Convites' },
+    { to: '/onboarding?tab=pre-cadastros', tab: 'pre-cadastros', label: 'Pré-cadastros' },
+    { to: '/onboarding?tab=checklist', tab: 'checklist', label: 'Checklist de Documentos' },
+  ];
+
+  const activeOnboardingTab = new URLSearchParams(location.search).get('tab') || 'links';
+  const isOnboardingActive = location.pathname.startsWith('/onboarding');
+
+  const currentNav = isOnboardingActive
+    ? { label: 'Onboarding' }
+    : navItems.find(item => item.to === location.pathname);
 
   return (
     <div className="min-h-screen bg-[#f5f5f5] flex">
@@ -105,6 +127,56 @@ export default function Layout() {
                 <span className="font-medium">{item.label}</span>
               </NavLink>
             ))}
+
+            {/* Hub expansível: Onboarding */}
+            <div className="pt-1">
+              <button
+                type="button"
+                onClick={() => setOnboardingOpen((prev) => !prev)}
+                className={cn(
+                  "w-full flex items-center justify-between gap-2 px-4 py-3 rounded-lg transition-colors cursor-pointer",
+                  isOnboardingActive
+                    ? "bg-[#F47B20]/20 text-white"
+                    : "text-gray-300 hover:bg-gray-800 hover:text-white"
+                )}
+                aria-expanded={onboardingOpen}
+              >
+                <span className="flex items-center gap-3">
+                  <ClipboardCheck size={20} />
+                  <span className="font-medium">Onboarding</span>
+                </span>
+                <ChevronDown
+                  size={16}
+                  className={cn(
+                    "transition-transform duration-200",
+                    onboardingOpen && "rotate-180"
+                  )}
+                />
+              </button>
+
+              {onboardingOpen && (
+                <div className="mt-1 ml-4 pl-3 border-l border-gray-700/80 space-y-1">
+                  {onboardingSubItems.map((sub) => {
+                    const active = isOnboardingActive && activeOnboardingTab === sub.tab;
+                    return (
+                      <NavLink
+                        key={sub.to}
+                        to={sub.to}
+                        onClick={() => setIsMobileMenuOpen(false)}
+                        className={cn(
+                          "block px-3 py-2 rounded-lg text-xs font-medium transition-colors",
+                          active
+                            ? "bg-[#F47B20] text-white"
+                            : "text-gray-400 hover:text-white hover:bg-gray-800"
+                        )}
+                      >
+                        {sub.label}
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
           </nav>
 
           <div className="p-4 border-t border-gray-700">
