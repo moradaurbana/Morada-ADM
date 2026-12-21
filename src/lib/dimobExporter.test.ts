@@ -742,3 +742,81 @@ test('DIMOB_2026_V2 bloqueios: soma != 100%, cotista sem percentual, duplicidade
   assert.equal(docInvalido.status, 'BLOQUEADO');
   assert.ok(docInvalido.validacao.bloqueios.some(b => b.codigo === 'R02_LOCADOR_DOC_INVALIDO'));
 });
+
+test('DEC 6 chars: CT-0030..CT-0039 nao colidem e colisao residual bloqueia explicitamente', () => {
+  const contratos = [
+    { id: 'c30', codigo: 'CT-0030', proprietarioId: 'p1', inquilinoId: 'i1', imovelId: 'im1', dataInicio: '2026-01-01' },
+    { id: 'c31', codigo: 'CT-0031', proprietarioId: 'p1', inquilinoId: 'i1', imovelId: 'im1', dataInicio: '2026-01-01' },
+  ];
+  const proprietarios = [{ id: 'p1', nome: 'Locador Unico', documento: CPF_LOCADOR_TESTE }];
+  const inquilinos = [{ id: 'i1', nome: 'Locatario Unico', documento: CPF_LOCATARIO_TESTE }];
+  const imoveis = [{ id: 'im1', codigo: 'IM-1', endereco: 'Rua Teste, 1 - Sao Paulo / SP', cep: '01001000' }];
+
+  const { contratosConsolidados, pendenciasRevisao } = calcularDimobAdministracao({
+    anoBase: 2026,
+    contratos,
+    proprietarios,
+    inquilinos,
+    imoveis,
+    repasses: [
+      { id: 'r30', contratoId: 'c30', status: 'Pago', mesReferencia: '01/2026', valorAluguel: 1500, valorRecebido: 1500, taxaAdministracao: 150 },
+      { id: 'r31', contratoId: 'c31', status: 'Pago', mesReferencia: '01/2026', valorAluguel: 1800, valorRecebido: 1800, taxaAdministracao: 180 },
+    ],
+  });
+
+  const loteDistinto = gerarLoteExportacaoDimob({
+    declarantePermanente: DECLARANTE_FICTICIO,
+    parametrosExercicio: PARAMS_2026,
+    contratosAdministrados: contratosConsolidados,
+    pendenciasRevisao,
+    transacoesIntermediacao: [],
+    contratos,
+    imoveis,
+    proprietarios,
+    metadados: {
+      c30: { codigoMunicipioTom: '7107', uf: 'SP', cidade: 'Sao Paulo' },
+      c31: { codigoMunicipioTom: '7107', uf: 'SP', cidade: 'Sao Paulo' },
+    },
+  });
+
+  assert.equal(loteDistinto.status, 'PRONTO');
+  assert.ok(loteDistinto.arquivos.decConteudo?.includes('CT003001012026'));
+  assert.ok(loteDistinto.arquivos.decConteudo?.includes('CT003101012026'));
+
+  // Colisão residual entre dois contratos distintos deve bloquear explicitamente
+  const contratosColisao = [
+    { id: 'ca', codigo: 'ABCDEF-X', proprietarioId: 'p1', inquilinoId: 'i1', imovelId: 'im1', dataInicio: '2026-01-01' },
+    { id: 'cb', codigo: 'ABCDEF-Y', proprietarioId: 'p1', inquilinoId: 'i1', imovelId: 'im1', dataInicio: '2026-01-01' },
+  ];
+  const calcColisao = calcularDimobAdministracao({
+    anoBase: 2026,
+    contratos: contratosColisao,
+    proprietarios,
+    inquilinos,
+    imoveis,
+    repasses: [
+      { id: 'ra', contratoId: 'ca', status: 'Pago', mesReferencia: '01/2026', valorAluguel: 1500, valorRecebido: 1500, taxaAdministracao: 150 },
+      { id: 'rb', contratoId: 'cb', status: 'Pago', mesReferencia: '01/2026', valorAluguel: 1800, valorRecebido: 1800, taxaAdministracao: 180 },
+    ],
+  });
+
+  const loteColisao = gerarLoteExportacaoDimob({
+    declarantePermanente: DECLARANTE_FICTICIO,
+    parametrosExercicio: PARAMS_2026,
+    contratosAdministrados: calcColisao.contratosConsolidados,
+    pendenciasRevisao: calcColisao.pendenciasRevisao,
+    transacoesIntermediacao: [],
+    contratos: contratosColisao,
+    imoveis,
+    proprietarios,
+    metadados: {
+      ca: { codigoMunicipioTom: '7107', uf: 'SP', cidade: 'Sao Paulo' },
+      cb: { codigoMunicipioTom: '7107', uf: 'SP', cidade: 'Sao Paulo' },
+    },
+  });
+
+  assert.equal(loteColisao.status, 'BLOQUEADO');
+  assert.equal(loteColisao.arquivos.decConteudo, undefined);
+  assert.ok(loteColisao.validacao.bloqueios.some(b => b.codigo === 'R02_CODIGO_DEC_COLISAO'));
+});
+

@@ -3,6 +3,7 @@ import { collection, getDocs } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { Database, Download, ShieldCheck, AlertTriangle, FileSpreadsheet } from 'lucide-react';
 import { format } from 'date-fns';
+import { PageHeader } from '../components/ui';
 
 export default function Manutencao() {
   const [exporting, setExporting] = useState(false);
@@ -138,117 +139,130 @@ export default function Manutencao() {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732]">Manutenção</h1>
-          <p className="text-gray-500">Ferramentas de sistema e segurança de dados</p>
-        </div>
-      </div>
+      <PageHeader
+        title="Manutenção"
+        subtitle="Ferramentas de sistema, backup completo e exportação de coleções"
+        count={collections.length}
+        countLabel="coleções"
+      />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
         {/* Card de Exportação */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+        <div className="bg-white p-6 rounded-xl border border-gray-200 flex flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-blue-100 rounded-lg">
-              <Database className="text-blue-600" size={24} />
+            <div className="p-2 bg-slate-100 rounded-lg">
+              <Database className="text-[#1E2732]" size={20} />
             </div>
-            <h2 className="text-lg font-bold text-[#1E2732]">Backup de Dados</h2>
+            <div>
+              <h2 className="text-base font-semibold text-[#1E2732]">Backup de Dados</h2>
+              <p className="text-xs text-gray-500">Snapshot completo em JSON</p>
+            </div>
           </div>
-          
-          <p className="text-gray-600 text-sm mb-6 leading-relaxed">
-            Esta ferramenta permite exportar todos os dados cadastrados no sistema (Proprietários, Inquilinos, Imóveis, Contratos e Financeiro) em um arquivo JSON. Recomendamos realizar este backup periodicamente para sua segurança.
+
+          <p className="text-gray-600 text-sm mb-5 leading-relaxed">
+            Exporte todos os dados cadastrados no sistema (Proprietários, Inquilinos, Imóveis, Contratos e Financeiro) em um arquivo JSON para armazenamento seguro.
           </p>
 
-          <div className="space-y-4">
-            <div className="bg-blue-50 p-4 rounded-xl border border-blue-100 flex items-start gap-3">
-              <ShieldCheck className="text-blue-600 shrink-0 mt-0.5" size={18} />
-              <p className="text-xs text-blue-800">
-                O arquivo gerado contém informações sensíveis. Armazene-o em um local seguro e não o compartilhe com pessoas não autorizadas.
+          <div className="space-y-4 mt-auto">
+            <div className="bg-blue-50/70 p-3.5 rounded-lg border border-blue-200/80 flex items-start gap-2.5">
+              <ShieldCheck className="text-blue-600 shrink-0 mt-0.5" size={16} />
+              <p className="text-xs text-blue-900 leading-relaxed">
+                O arquivo gerado contém informações sensíveis. Armazene-o em local seguro e evite compartilhamento não autorizado.
               </p>
             </div>
 
             <button
               onClick={exportBackup}
               disabled={exporting}
-              className={`w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl font-bold transition-all ${
-                exporting 
-                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed' 
-                  : 'bg-[#1E2732] text-white hover:bg-gray-800 shadow-lg shadow-gray-200'
+              className={`w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-lg text-sm font-semibold transition-colors whitespace-nowrap ${
+                exporting
+                  ? 'bg-gray-100 text-gray-400 cursor-not-allowed'
+                  : 'bg-[#1E2732] text-white hover:bg-[#2c3847]'
               }`}
             >
               {exporting ? (
                 <>Gerando arquivo...</>
               ) : (
                 <>
-                  <Download size={20} />
+                  <Download size={16} />
                   Exportar Backup Completo (JSON)
                 </>
               )}
             </button>
 
             {status && (
-              <div className={`p-3 rounded-lg text-sm font-medium text-center ${
-                status.type === 'success' ? 'bg-green-100 text-green-700' : 'bg-red-100 text-red-700'
-              }`}>
+              <div
+                className={`p-3 rounded-lg text-xs font-medium text-center border ${
+                  status.type === 'success'
+                    ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                    : 'bg-red-50 text-red-700 border-red-200'
+                }`}
+              >
                 {status.message}
               </div>
             )}
           </div>
         </div>
 
-        {/* Card de Informações */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+        {/* Card de Exportação CSV */}
+        <div className="bg-white p-6 rounded-xl border border-gray-200 flex flex-col">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-green-100 rounded-lg">
-              <FileSpreadsheet className="text-green-600" size={24} />
+            <div className="p-2 bg-emerald-50 rounded-lg border border-emerald-100">
+              <FileSpreadsheet className="text-emerald-700" size={20} />
             </div>
-            <h2 className="text-lg font-bold text-[#1E2732]">Exportar Planilhas (CSV)</h2>
+            <div>
+              <h2 className="text-base font-semibold text-[#1E2732]">Exportar Planilhas (CSV)</h2>
+              <p className="text-xs text-gray-500">Compatível com Excel e Google Sheets</p>
+            </div>
           </div>
-          
-          <p className="text-gray-600 text-sm mb-6 leading-relaxed">
-            Exporte coleções individuais para o formato CSV, compatível com Excel e Google Sheets.
+
+          <p className="text-gray-600 text-sm mb-5 leading-relaxed">
+            Exporte coleções individuais separadas por vírgula para conferência ou análise externa.
           </p>
 
-          <div className="grid grid-cols-2 gap-2">
+          <div className="grid grid-cols-2 gap-2 mt-auto">
             {collections.map(col => (
               <button
                 key={col}
                 onClick={() => exportToCSV(col)}
                 disabled={exporting}
-                className="flex items-center justify-between px-3 py-2 bg-gray-50 hover:bg-gray-100 text-gray-700 text-xs font-medium rounded-lg border border-gray-200 transition-colors capitalize"
+                className="flex items-center justify-between px-3 py-2.5 bg-gray-50 hover:bg-gray-100 disabled:opacity-60 text-gray-800 text-xs font-medium rounded-lg border border-gray-200 transition-colors capitalize whitespace-nowrap"
               >
-                {col}
-                <Download size={14} className="text-gray-400" />
+                <span>{col}</span>
+                <Download size={14} className="text-gray-400 shrink-0" />
               </button>
             ))}
           </div>
         </div>
 
         {/* Card de Informações Importantes */}
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
+        <div className="bg-white p-6 rounded-xl border border-gray-200 md:col-span-2">
           <div className="flex items-center gap-3 mb-4">
-            <div className="p-2 bg-orange-100 rounded-lg">
-              <AlertTriangle className="text-orange-600" size={24} />
+            <div className="p-2 bg-amber-50 rounded-lg border border-amber-100">
+              <AlertTriangle className="text-amber-700" size={20} />
             </div>
-            <h2 className="text-lg font-bold text-[#1E2732]">Informações Importantes</h2>
+            <div>
+              <h2 className="text-base font-semibold text-[#1E2732]">Informações Importantes</h2>
+              <p className="text-xs text-gray-500">Orientações de segurança e integridade</p>
+            </div>
           </div>
-          
-          <ul className="space-y-3 text-sm text-gray-600">
+
+          <ul className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-gray-600">
             <li className="flex gap-2">
               <span className="text-[#F47B20] font-bold">•</span>
-              O backup inclui todas as coleções do banco de dados.
+              <span>O backup inclui todas as coleções principais do banco de dados.</span>
             </li>
             <li className="flex gap-2">
               <span className="text-[#F47B20] font-bold">•</span>
-              Arquivos anexos (fotos, PDFs) não são incluídos no JSON, apenas seus links e metadados.
+              <span>Arquivos anexos (fotos, PDFs) não são incluídos no JSON, apenas links e metadados.</span>
             </li>
             <li className="flex gap-2">
               <span className="text-[#F47B20] font-bold">•</span>
-              A restauração de dados a partir deste arquivo deve ser feita apenas por suporte técnico especializado.
+              <span>A restauração de dados a partir deste arquivo deve ser feita apenas por suporte técnico especializado.</span>
             </li>
             <li className="flex gap-2">
               <span className="text-[#F47B20] font-bold">•</span>
-              O tempo de geração depende da quantidade de dados e da velocidade da sua internet.
+              <span>O tempo de geração depende do volume de registros e da velocidade da conexão.</span>
             </li>
           </ul>
         </div>

@@ -16,7 +16,8 @@ import {
   Bell,
   Wrench,
   CalendarCheck,
-  Briefcase
+  Briefcase,
+  ShieldCheck
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import EvolutionStatusWidget from './EvolutionStatusWidget';
@@ -26,19 +27,19 @@ import { syncBackendSchedulerFromFirestore, triggerAutoDailyAdminAlertsIfDue } f
 import { LOGOS } from '../constants/images';
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, logout, isAdmin, canOperate } = useAuth();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = React.useState(false);
   const [logoError, setLogoError] = React.useState(false);
   const location = useLocation();
   const autoCheckTriggeredRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (user?.uid && autoCheckTriggeredRef.current !== user.uid) {
+    if (canOperate && user?.uid && autoCheckTriggeredRef.current !== user.uid) {
       autoCheckTriggeredRef.current = user.uid;
       void syncBackendSchedulerFromFirestore();
       void triggerAutoDailyAdminAlertsIfDue();
     }
-  }, [user?.uid]);
+  }, [canOperate, user?.uid]);
 
   const logoPath = LOGOS.logo;
 
@@ -55,6 +56,7 @@ export default function Layout() {
     { to: '/relatorios', icon: PieChart, label: 'Relatórios (IR)' },
     { to: '/intermediacoes', icon: Briefcase, label: 'Intermediações (Vendas)' },
     { to: '/manutencao', icon: Settings, label: 'Manutenção' },
+    ...(isAdmin ? [{ to: '/usuarios', icon: ShieldCheck, label: 'Usuários' }] : []),
   ];
 
   const currentNav = navItems.find(item => item.to === location.pathname);

@@ -58,6 +58,7 @@ import {
   syncBackendSchedulerWithData,
   syncBackendSchedulerFromFirestore,
 } from '../lib/operationalAlerts';
+import { PageHeader, SkeletonCards } from '../components/ui';
 
 const logo1Path = LOGOS.logo1;
 
@@ -738,84 +739,83 @@ export default function Alertas() {
 
   if (loading) {
     return (
-      <div className="flex flex-col items-center justify-center h-64 space-y-4">
-        <div className="animate-spin rounded-full h-8 w-8 border-b-2 border-[#F47B20]"></div>
-        <p className="text-gray-500 font-medium">Analisando prazos, cobranças e contas...</p>
+      <div className="space-y-6 pb-10">
+        <PageHeader
+          title="Gestão de Alertas"
+          subtitle="Analisando prazos, cobranças e contas..."
+        />
+        <SkeletonCards count={4} />
       </div>
     );
   }
 
   return (
-    <div className="space-y-8 pb-10">
-      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732]">Gestão de Alertas</h1>
-          <p className="text-gray-500">
-            Lembretes operacionais ({adminConfig.antecedenciaPreparoPrestacaoDias}d preparo de prestação /{' '}
-            {adminConfig.antecedenciaContasDias}d contas) e monitoramento contratual (40 dias)
-          </p>
-        </div>
+    <div className="space-y-6 pb-10">
+      <PageHeader
+        title="Gestão de Alertas"
+        subtitle={`Lembretes operacionais (${adminConfig.antecedenciaPreparoPrestacaoDias}d preparo de prestação / ${adminConfig.antecedenciaContasDias}d contas) e monitoramento contratual (40 dias)`}
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => setShowConfigPanel(v => !v)}
+              className="inline-flex items-center gap-2 px-3.5 py-2 bg-white border border-gray-200 text-[#1E2732] rounded-lg text-xs font-semibold hover:bg-gray-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Settings size={15} className="text-gray-600" />
+              <span>Configurar WhatsApp Admin</span>
+              {showConfigPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
+            </button>
 
-        <div className="flex flex-wrap items-center gap-3">
-          <button
-            type="button"
-            onClick={() => setShowConfigPanel(v => !v)}
-            className="inline-flex items-center gap-2 px-3.5 py-2.5 bg-white border border-gray-200 text-[#1E2732] rounded-xl text-xs font-semibold hover:bg-gray-50 transition-colors"
-          >
-            <Settings size={15} className="text-gray-600" />
-            <span>Configurar WhatsApp Admin</span>
-            {showConfigPanel ? <ChevronUp size={14} /> : <ChevronDown size={14} />}
-          </button>
-
-          <button
-            type="button"
-            onClick={openWhatsAppPreview}
-            className="inline-flex items-center gap-2 px-4 py-2.5 bg-emerald-600 text-white rounded-xl text-xs font-bold hover:bg-emerald-700 transition-colors shadow-xs"
-          >
-            <MessageCircle size={15} />
-            <span>Enviar Lembrete WhatsApp</span>
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={openWhatsAppPreview}
+              className="inline-flex items-center gap-2 px-4 py-2 bg-emerald-600 text-white rounded-lg text-xs font-semibold hover:bg-emerald-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <MessageCircle size={15} />
+              <span>Enviar Lembrete WhatsApp</span>
+            </button>
+          </>
+        }
+      />
 
       {/* Cards de Resumo */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="bg-white px-4 py-3 rounded-xl shadow-xs border border-gray-100 flex items-center gap-3">
-          <div className="p-2.5 bg-blue-50 text-blue-600 rounded-lg">
+        <div className="bg-white px-4 py-3.5 rounded-xl border border-gray-200 flex items-center gap-3">
+          <div className="p-2.5 bg-blue-50 text-blue-600 rounded-lg shrink-0">
             <FileText size={18} />
           </div>
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-400">Prestações a Preparar</p>
+            <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-500">Prestações a Preparar</p>
             <p className="text-xl font-bold text-[#1E2732] tabular-nums">{prestacoesPendentes.length}</p>
           </div>
         </div>
 
-        <div className="bg-white px-4 py-3 rounded-xl shadow-xs border border-gray-100 flex items-center gap-3">
-          <div className="p-2.5 bg-amber-50 text-amber-600 rounded-lg">
+        <div className="bg-white px-4 py-3.5 rounded-xl border border-gray-200 flex items-center gap-3">
+          <div className="p-2.5 bg-amber-50 text-amber-600 rounded-lg shrink-0">
             <Building2 size={18} />
           </div>
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-400">Condomínio / IPTU</p>
+            <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-500">Condomínio / IPTU</p>
             <p className="text-xl font-bold text-[#1E2732] tabular-nums">{contasPendentes.length}</p>
           </div>
         </div>
 
-        <div className="bg-white px-4 py-3 rounded-xl shadow-xs border border-gray-100 flex items-center gap-3">
-          <div className="p-2.5 bg-orange-50 text-orange-600 rounded-lg">
+        <div className="bg-white px-4 py-3.5 rounded-xl border border-gray-200 flex items-center gap-3">
+          <div className="p-2.5 bg-orange-50 text-orange-600 rounded-lg shrink-0">
             <ArrowUpRight size={18} />
           </div>
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-400">Reajustes (40d)</p>
+            <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-500">Reajustes (40d)</p>
             <p className="text-xl font-bold text-[#1E2732] tabular-nums">{resumo.reajustes}</p>
           </div>
         </div>
 
-        <div className="bg-white px-4 py-3 rounded-xl shadow-xs border border-gray-100 flex items-center gap-3">
-          <div className="p-2.5 bg-red-50 text-red-600 rounded-lg">
+        <div className="bg-white px-4 py-3.5 rounded-xl border border-gray-200 flex items-center gap-3">
+          <div className="p-2.5 bg-red-50 text-red-600 rounded-lg shrink-0">
             <Calendar size={18} />
           </div>
           <div>
-            <p className="text-[10px] uppercase font-bold text-gray-400">Vencimentos (40d)</p>
+            <p className="text-[11px] uppercase tracking-wide font-semibold text-gray-500">Vencimentos (40d)</p>
             <p className="text-xl font-bold text-[#1E2732] tabular-nums">{resumo.vencimentos}</p>
           </div>
         </div>

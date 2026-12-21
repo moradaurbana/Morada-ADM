@@ -17,7 +17,9 @@ import {
   History,
   Pencil,
   RotateCcw,
+  X,
 } from 'lucide-react';
+import { EmptyState, PageHeader, SkeletonCards, useDebouncedValue } from '../components/ui';
 import { Document, Page, Text, View, StyleSheet, PDFDownloadLink, Image } from '@react-pdf/renderer';
 import { LOGOS } from '../constants/images';
 import { DimobPDF, type DimobIntermediacaoItem } from '../components/DimobPDF';
@@ -1039,6 +1041,7 @@ export default function Relatorios() {
   const [imoveis, setImoveis] = useState<any[]>([]);
   const [activePessoaId, setActivePessoaId] = useState<string | null>(null);
   const [busca, setBusca] = useState('');
+  const debouncedBusca = useDebouncedValue(busca, 200);
   const [filtroCampo, setFiltroCampo] = useState<'todos' | 'nome' | 'documento' | 'contrato' | 'endereco'>('todos');
 
   const [dimobDados, setDimobDados] = useState<DimobContratoConsolidado[]>([]);
@@ -1289,16 +1292,26 @@ export default function Relatorios() {
       });
   }, [loteExportacao.itensAvaliados, rawTransacoesDimob, imoveis, proprietariosLookup, inquilinos]);
 
+  const dimobDadosExibicao = useMemo<Array<DimobContratoConsolidado | DimobContratoLocadorExpandido>>(() => {
+    if (!isDimobV2) return dimobDados;
+    return expandirLocadoresDimob({
+      contratosConsolidados: dimobDados,
+      contratos,
+      proprietarios: proprietariosLookup,
+      metadados: metadadosExercicio,
+    }).contratosExpandidos;
+  }, [isDimobV2, dimobDados, contratos, proprietariosLookup, metadadosExercicio]);
+
   const dimobPdfDocument = useMemo(
     () => (
       <DimobPDF
         ano={anoBase}
-        itensDimob={dimobDados}
+        itensDimob={dimobDadosExibicao}
         intermediacoesDimob={intermediacoesDimob}
         pendenciasRevisao={dimobPendencias}
       />
     ),
-    [anoBase, dimobDados, intermediacoesDimob, dimobPendencias]
+    [anoBase, dimobDadosExibicao, intermediacoesDimob, dimobPendencias]
   );
 
   const salvarCadastroDeclarante = async (
@@ -1651,24 +1664,24 @@ export default function Relatorios() {
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold text-[#1E2732]">Relatórios</h1>
-        <p className="text-gray-500">Geração de informes de rendimentos e DIMOB</p>
-      </div>
+      <PageHeader
+        title="Relatórios"
+        subtitle="Geração de informes de rendimentos (IR) e consolidação DIMOB"
+      />
 
-      <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-6">
+      <div className="bg-white p-6 rounded-xl border border-gray-200 space-y-6">
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
           <div className="space-y-1">
-            <label className="text-sm font-medium text-gray-700">Ano Base</label>
+            <label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Ano Base</label>
             <input 
               type="number" 
               value={anoBase} 
               onChange={(e) => setAnoBase(Number(e.target.value))}
-              className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none" 
+              className="w-full p-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none tabular-nums text-sm" 
             />
           </div>
           <div className="space-y-1">
-            <label className="text-sm font-medium text-gray-700">Tipo de Relatório</label>
+            <label className="text-xs font-semibold uppercase tracking-wide text-gray-500">Tipo de Relatório</label>
             <select 
               value={tipo} 
               onChange={(e) => {
@@ -1678,7 +1691,7 @@ export default function Relatorios() {
                 setIrV2Grupos([]);
                 setIrV2Erros([]);
               }}
-              className="w-full p-2.5 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none"
+              className="w-full p-2.5 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none text-sm bg-white"
             >
               <option value="proprietario">Para Proprietário (Locador)</option>
               <option value="inquilino">Para Inquilino (Locatário)</option>
@@ -1691,18 +1704,18 @@ export default function Relatorios() {
           <div className="border-t border-gray-100 pt-6">
             <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 mb-6">
               <div className="space-y-1">
-                <h3 className="text-lg font-semibold text-[#1E2732]">
+                <h3 className="text-base font-semibold text-[#1E2732]">
                   Selecione o {tipo === 'proprietario' ? 'Proprietário' : 'Inquilino'}
                 </h3>
-                <p className="text-xs text-gray-400">Clique em "Visualizar Dados" para carregar os informes por contrato.</p>
+                <p className="text-xs text-gray-500">Clique em "Visualizar Dados" para carregar os informes por contrato.</p>
               </div>
               
               <div className="flex flex-col sm:flex-row gap-2">
-                <div className="relative w-full sm:w-48">
+                <div className="relative w-full sm:w-44">
                   <select
                     value={filtroCampo}
                     onChange={(e) => setFiltroCampo(e.target.value as any)}
-                    className="w-full p-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none text-xs bg-gray-50 uppercase font-bold text-gray-600"
+                    className="w-full p-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none text-xs bg-gray-50 uppercase font-semibold text-gray-700"
                   >
                     <option value="todos">Buscar em Tudo</option>
                     <option value="nome">Nome</option>
@@ -1712,19 +1725,29 @@ export default function Relatorios() {
                   </select>
                 </div>
                 <div className="relative w-full md:w-80">
-                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                  <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={16} />
                   <input
                     type="text"
                     placeholder={`Pesquisar ${filtroCampo === 'todos' ? 'por dados...' : filtroCampo}...`}
                     value={busca}
                     onChange={(e) => setBusca(e.target.value)}
-                    className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none text-sm shadow-sm"
+                    className="w-full pl-9 pr-8 py-2 border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#F47B20] outline-none text-sm"
                   />
+                  {busca && (
+                    <button
+                      type="button"
+                      onClick={() => setBusca('')}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-700"
+                      title="Limpar busca"
+                    >
+                      <X size={14} />
+                    </button>
+                  )}
                 </div>
               </div>
             </div>
             
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {(tipo === 'proprietario'
                 ? isDimobV2
                   ? proprietariosLookup.filter(p => {
@@ -1742,7 +1765,7 @@ export default function Relatorios() {
                 : inquilinos
               )
                 .filter(pessoa => {
-                  const termo = busca.toLowerCase();
+                  const termo = debouncedBusca.toLowerCase();
                   if (!termo) return true;
 
                   const pessoaContratos = contratos.filter(c =>
@@ -1781,19 +1804,16 @@ export default function Relatorios() {
                   const totalContratos = pessoaContratos.length;
 
                   return (
-                    <div key={pessoa.id} className="bg-white p-5 border border-gray-100 rounded-2xl shadow-sm hover:shadow-md hover:border-[#F47B20]/30 transition-all flex flex-col group">
-                      <div className="mb-4">
-                        <div className="flex justify-between items-start mb-2">
-                          <h4 className="font-bold text-[#1E2732] group-hover:text-[#F47B20] transition-colors line-clamp-1">{pessoa.nome}</h4>
-                          <span className="text-[9px] bg-gray-100 text-gray-500 px-1.5 py-0.5 rounded font-bold uppercase tracking-wider">
-                            ID: {pessoa.id.slice(0, 4)}
+                    <div key={pessoa.id} className="bg-white p-4 border border-gray-200 rounded-xl hover:border-[#F47B20]/40 transition-colors flex flex-col group">
+                      <div className="mb-3">
+                        <div className="flex justify-between items-start gap-2 mb-1">
+                          <h4 className="font-semibold text-[#1E2732] group-hover:text-[#F47B20] transition-colors line-clamp-1" title={pessoa.nome}>{pessoa.nome}</h4>
+                          <span className="text-[11px] text-gray-400 tabular-nums shrink-0">
+                            {totalContratos} {totalContratos === 1 ? 'contrato' : 'contratos'}
                           </span>
                         </div>
-                        <div className="flex items-center gap-2 text-xs text-gray-500 mb-3">
-                          <span className="bg-gray-50 px-2 py-0.5 rounded border border-gray-100">{pessoa.documento}</span>
-                          <span className="bg-orange-50 text-orange-600 px-2 py-0.5 rounded border border-orange-100 font-medium">
-                            {totalContratos} {totalContratos === 1 ? 'Contrato' : 'Contratos'}
-                          </span>
+                        <div className="text-xs text-gray-500 tabular-nums mb-2.5">
+                          {pessoa.documento || 'Sem CPF/CNPJ'}
                         </div>
 
                         {/* Lista breve de imóveis vinculados */}
@@ -2183,22 +2203,32 @@ export default function Relatorios() {
             )}
 
             {loadingDimob ? (
-              <div className="py-12 text-center text-gray-500 flex items-center justify-center gap-2">
-                <Loader2 size={20} className="animate-spin text-[#F47B20]" />
-                Calculando consolidação DIMOB...
+              <div className="space-y-4">
+                <div className="flex items-center gap-2 text-sm text-gray-500">
+                  <Loader2 size={16} className="animate-spin text-[#F47B20]" />
+                  Calculando consolidação DIMOB...
+                </div>
+                <SkeletonCards count={4} />
               </div>
-            ) : dimobDados.length === 0 && loteExportacao.itensAvaliados.length === 0 ? (
-              <div className="p-8 text-center bg-gray-50 rounded-2xl border border-gray-100 text-gray-500 text-sm">
-                Nenhum repasse pago ou operação de intermediação encontrada para o ano base {anoBase}.
-              </div>
+            ) : dimobDadosExibicao.length === 0 && loteExportacao.itensAvaliados.length === 0 ? (
+              <EmptyState
+                icon={<FileText size={24} className="text-gray-400" />}
+                title={`Sem movimentação para ${anoBase}`}
+                description={`Nenhum repasse pago ou operação de intermediação encontrada para o ano base ${anoBase}.`}
+              />
             ) : (
               <div className="space-y-6">
                 {/* Resumo Consolidado na Tela (mesma apuração do PDF, CSV e .DEC) */}
                 {(() => {
                   const fmt = formatBRL;
-                  const totalRendAdm = dimobDados.reduce((acc, i) => acc + (i.totalRendimento || 0), 0);
-                  const totalComAdm = dimobDados.reduce((acc, i) => acc + (i.totalComissao || 0), 0);
-                  const totalIrrfAdm = dimobDados.reduce((acc, i) => acc + (i.totalIrrf || 0), 0);
+                  const somaCentavos = (getter: (item: DimobContratoConsolidado | DimobContratoLocadorExpandido) => number) =>
+                    dimobDadosExibicao.reduce((acc, i) => acc + Math.round((getter(i) || 0) * 100), 0) / 100;
+                  const qtdContratosAdm = new Set(
+                    dimobDadosExibicao.map(i => i.contratoId || i.contratoCodigo)
+                  ).size;
+                  const totalRendAdm = somaCentavos(i => i.totalRendimento || 0);
+                  const totalComAdm = somaCentavos(i => i.totalComissao || 0);
+                  const totalIrrfAdm = somaCentavos(i => i.totalIrrf || 0);
                   const totalOpInt = intermediacoesDimob.reduce((acc, i) => acc + (i.valorOperacao || 0), 0);
                   const totalComInt = intermediacoesDimob.reduce((acc, i) => acc + (i.comissaoRecebidaAno || 0), 0);
 
@@ -2206,7 +2236,11 @@ export default function Relatorios() {
                     <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                       <div className="p-4 rounded-xl bg-gray-50 border border-gray-200">
                         <span className="text-[11px] font-bold uppercase text-gray-500 block">
-                          1. Administração ({dimobDados.length} contratos)
+                          1. Administração ({qtdContratosAdm} {qtdContratosAdm === 1 ? 'contrato' : 'contratos'}
+                          {dimobDadosExibicao.length > qtdContratosAdm
+                            ? ` • ${dimobDadosExibicao.length} cotas`
+                            : ''}
+                          )
                         </span>
                         <span className="text-lg font-bold text-[#1E2732] block mt-1">{fmt(totalComAdm)}</span>
                         <span className="text-[11px] text-gray-500 block">Aluguéis brutos: {fmt(totalRendAdm)}</span>
@@ -2254,12 +2288,18 @@ export default function Relatorios() {
                   <h4 className="text-xs font-bold uppercase tracking-wider text-[#1E2732]">
                     Contratos Administrados (Locações com Repasse Pago em {anoBase})
                   </h4>
-                  {dimobDados.length === 0 ? (
+                  {dimobDadosExibicao.length === 0 ? (
                     <div className="p-4 text-xs text-gray-500 bg-gray-50 rounded-xl border border-gray-200">
                       Nenhum repasse de contrato administrado pago encontrado para {anoBase}.
                     </div>
                   ) : (() => {
-                    const hasIrrfAdm = dimobDados.some(i => (i.totalIrrf || 0) > 0);
+                    const hasIrrfAdm = dimobDadosExibicao.some(i => (i.totalIrrf || 0) > 0);
+                    const totalRendBlocoA =
+                      dimobDadosExibicao.reduce((acc, i) => acc + Math.round((i.totalRendimento || 0) * 100), 0) / 100;
+                    const totalIrrfBlocoA =
+                      dimobDadosExibicao.reduce((acc, i) => acc + Math.round((i.totalIrrf || 0) * 100), 0) / 100;
+                    const totalComBlocoA =
+                      dimobDadosExibicao.reduce((acc, i) => acc + Math.round((i.totalComissao || 0) * 100), 0) / 100;
                     return (
                       <div className="overflow-x-auto border border-gray-200 rounded-xl">
                         <table className="w-full text-left border-collapse text-xs">
@@ -2274,39 +2314,53 @@ export default function Relatorios() {
                             </tr>
                           </thead>
                           <tbody className="divide-y divide-gray-100 text-gray-600">
-                            {dimobDados.map((item, idx) => (
-                              <tr key={idx} className="hover:bg-gray-50">
-                                <td className="p-3 font-semibold text-[#1E2732]">{item.contratoCodigo}</td>
-                                <td className="p-3">{item.proprietarioNome}</td>
-                                <td className="p-3">{item.inquilinoNome}</td>
-                                <td className="p-3 text-right font-medium">
-                                  {formatBRL(item.totalRendimento)}
-                                </td>
-                                {hasIrrfAdm && (
-                                  <td className="p-3 text-right font-medium text-amber-700">
-                                    {formatBRL(item.totalIrrf)}
+                            {dimobDadosExibicao.map((item, idx) => {
+                              const locadorKey = 'locadorId' in item && item.locadorId ? item.locadorId : idx;
+                              const percentualCota =
+                                'percentualCota' in item && typeof item.percentualCota === 'number'
+                                  ? item.percentualCota
+                                  : undefined;
+                              const exibeCota = percentualCota !== undefined && percentualCota < 100;
+                              return (
+                                <tr key={`${item.contratoId || 'c'}_${locadorKey}`} className="hover:bg-gray-50">
+                                  <td className="p-3 font-semibold text-[#1E2732]">{item.contratoCodigo}</td>
+                                  <td className="p-3">
+                                    <div className="text-gray-800">{item.proprietarioNome}</div>
+                                    {(item.proprietarioDocumento || exibeCota) && (
+                                      <div className="text-[10px] text-gray-500 mt-0.5">
+                                        {item.proprietarioDocumento || 'N/I'}
+                                        {exibeCota && (
+                                          <span className="ml-1.5 font-semibold text-[#1E2732]">
+                                            • Cota: {percentualCota.toFixed(2).replace('.', ',')}%
+                                          </span>
+                                        )}
+                                      </div>
+                                    )}
                                   </td>
-                                )}
-                                <td className="p-3 text-right font-medium text-[#F47B20]">
-                                  {formatBRL(item.totalComissao)}
-                                </td>
-                              </tr>
-                            ))}
+                                  <td className="p-3">{item.inquilinoNome}</td>
+                                  <td className="p-3 text-right font-medium">
+                                    {formatBRL(item.totalRendimento)}
+                                  </td>
+                                  {hasIrrfAdm && (
+                                    <td className="p-3 text-right font-medium text-amber-700">
+                                      {formatBRL(item.totalIrrf)}
+                                    </td>
+                                  )}
+                                  <td className="p-3 text-right font-medium text-[#F47B20]">
+                                    {formatBRL(item.totalComissao)}
+                                  </td>
+                                </tr>
+                              );
+                            })}
                           </tbody>
                           <tfoot>
                             <tr className="bg-gray-50 font-bold text-gray-800 border-t border-gray-200">
                               <td colSpan={3} className="p-3 text-right uppercase">Subtotal Administração:</td>
-                              <td className="p-3 text-right">
-                                {formatBRL(dimobDados.reduce((acc, i) => acc + i.totalRendimento, 0))}
-                              </td>
+                              <td className="p-3 text-right">{formatBRL(totalRendBlocoA)}</td>
                               {hasIrrfAdm && (
-                                <td className="p-3 text-right text-amber-700">
-                                  {formatBRL(dimobDados.reduce((acc, i) => acc + (i.totalIrrf || 0), 0))}
-                                </td>
+                                <td className="p-3 text-right text-amber-700">{formatBRL(totalIrrfBlocoA)}</td>
                               )}
-                              <td className="p-3 text-right text-[#F47B20]">
-                                {formatBRL(dimobDados.reduce((acc, i) => acc + i.totalComissao, 0))}
-                              </td>
+                              <td className="p-3 text-right text-[#F47B20]">{formatBRL(totalComBlocoA)}</td>
                             </tr>
                           </tfoot>
                         </table>

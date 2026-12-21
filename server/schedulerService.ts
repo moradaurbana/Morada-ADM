@@ -302,7 +302,14 @@ export class BackendSchedulerService {
 
     if (envPublic && envPrivate) {
       this.vapidKeys = { publicKey: envPublic, privateKey: envPrivate, subject: envSubject };
+    } else if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY são obrigatórias em produção para manter assinaturas Web Push persistentes. Configure-as no .env.'
+      );
     } else {
+      console.warn(
+        'Aviso: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes. Usando chaves efêmeras apenas em desenvolvimento.'
+      );
       const generated = webpush.generateVAPIDKeys();
       this.vapidKeys = {
         publicKey: generated.publicKey,
@@ -431,12 +438,22 @@ export class BackendSchedulerService {
     } catch {
       throw new Error('URL de assinatura Push inválida.');
     }
-    const host = parsedEndpoint.hostname.toLowerCase();
+    const host = parsedEndpoint.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    const match172 = host.match(/^172\.(\d+)\.\d+\.\d+$/);
+    const isPrivate172 = Boolean(match172 && Number(match172[1]) >= 16 && Number(match172[1]) <= 31);
+    const isPrivateIpv6 =
+      host === '::1' ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:') ||
+      host.startsWith('::ffff:');
     if (
       parsedEndpoint.protocol !== 'https:' ||
       host === 'localhost' ||
       host === '127.0.0.1' ||
-      host === '::1' ||
+      host === '0.0.0.0' ||
+      isPrivateIpv6 ||
+      isPrivate172 ||
       /^10\./.test(host) ||
       /^192\.168\./.test(host) ||
       /^169\.254\./.test(host)
@@ -463,9 +480,15 @@ export class BackendSchedulerService {
     return { totalSubscriptions: this.state.pushSubscriptions.length };
   }
 
-  public unsubscribePush(endpoint: string) {
+  public unsubscribePush(endpoint: string, userEmail?: string, isAdmin = false) {
     const clean = sanitizeString(endpoint, 1200);
-    this.state.pushSubscriptions = this.state.pushSubscriptions.filter((s) => s.endpoint !== clean);
+    const normalizedEmail = (userEmail || '').trim().toLowerCase();
+    this.state.pushSubscriptions = this.state.pushSubscriptions.filter((s) => {
+      if (s.endpoint !== clean) return true;
+      if (isAdmin) return false;
+      if (!normalizedEmail) return true;
+      return (s.userEmail || '').trim().toLowerCase() !== normalizedEmail;
+    });
     this.saveState();
     return { totalSubscriptions: this.state.pushSubscriptions.length };
   }
@@ -812,7 +835,7 @@ export class BackendSchedulerService {
         ]
           .filter(Boolean)
           .join(', '),
-        url: '/alertas',
+        url: '/#/alertas',
         tag: `morada-daily-${nowParts.dateStr}`,
       });
 

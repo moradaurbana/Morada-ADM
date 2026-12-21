@@ -310,10 +310,15 @@ export const DimobPDF = ({
   intermediacoesDimob?: DimobIntermediacaoItem[];
   pendenciasRevisao?: DimobPendenciaRevisao[];
 }) => {
-  // Totais da Administração (fluxo original + IRRF segregado)
-  const totalGeralRendimentoAdm = itensDimob.reduce((acc, item) => acc + (item.totalRendimento || 0), 0);
-  const totalGeralComissaoAdm = itensDimob.reduce((acc, item) => acc + (item.totalComissao || 0), 0);
-  const totalGeralIrrfAdm = itensDimob.reduce((acc, item) => acc + (item.totalIrrf || 0), 0);
+  const formatPercent = (val: number) => `${val.toFixed(2).replace('.', ',')}%`;
+  const somaCentavos = (getter: (item: any) => number) =>
+    itensDimob.reduce((acc, item) => acc + Math.round((getter(item) || 0) * 100), 0) / 100;
+
+  // Totais da Administração (fluxo original + IRRF segregado; soma em centavos exatos)
+  const qtdContratosAdm = new Set(itensDimob.map(item => item.contratoId || item.contratoCodigo)).size;
+  const totalGeralRendimentoAdm = somaCentavos(item => item.totalRendimento || 0);
+  const totalGeralComissaoAdm = somaCentavos(item => item.totalComissao || 0);
+  const totalGeralIrrfAdm = somaCentavos(item => item.totalIrrf || 0);
 
   // Totais das Intermediações (somente negócios fechados com parcelas recebidas no ano)
   const locacoesSemAdm = intermediacoesDimob.filter(i => i.tipo === 'locacao_sem_adm');
@@ -401,7 +406,8 @@ export const DimobPDF = ({
 
           <View style={styles.row} wrap={false}>
             <Text style={[styles.text, { width: '70%' }]}>
-              Contratos Administrados (Locação) — {itensDimob.length} {itensDimob.length === 1 ? 'contrato' : 'contratos'} • Aluguéis Brutos:{' '}
+              Contratos Administrados (Locação) — {qtdContratosAdm} {qtdContratosAdm === 1 ? 'contrato' : 'contratos'}
+              {itensDimob.length > qtdContratosAdm ? ` (${itensDimob.length} cotas R02)` : ''} • Aluguéis Brutos:{' '}
               {formatCurrency(totalGeralRendimentoAdm)}
             </Text>
             <Text style={[styles.bold, { width: '30%', textAlign: 'right' }]}>
@@ -476,18 +482,28 @@ export const DimobPDF = ({
                 <Text style={[styles.colComIrrf, styles.bold]}>Comissão</Text>
               </View>
 
-              {itensDimob.map((item, index) => (
-                <View key={index} style={styles.row} wrap={false}>
-                  <Text style={[styles.colCidIrrf, styles.text, styles.bold]}>{item.contratoCodigo || 'N/A'}</Text>
-                  <Text style={[styles.colNomeIrrf, styles.text]}>{item.proprietarioNome || 'N/A'}</Text>
-                  <Text style={[styles.colDocIrrf, styles.text]}>{item.inquilinoNome || 'N/A'}</Text>
-                  <Text style={[styles.colValIrrf, styles.text]}>{formatCurrency(item.totalRendimento)}</Text>
-                  <Text style={[styles.colIrrfVal, styles.text, { color: '#92400e' }]}>
-                    {formatCurrency(item.totalIrrf || 0)}
-                  </Text>
-                  <Text style={[styles.colComIrrf, styles.text]}>{formatCurrency(item.totalComissao)}</Text>
-                </View>
-              ))}
+              {itensDimob.map((item, index) => {
+                const exibeCota = typeof item.percentualCota === 'number' && item.percentualCota < 100;
+                const docLabel = item.proprietarioDocumento || 'N/I';
+                return (
+                  <View key={`${item.contratoId || 'c'}_${item.locadorId || index}`} style={styles.row} wrap={false}>
+                    <Text style={[styles.colCidIrrf, styles.text, styles.bold]}>{item.contratoCodigo || 'N/A'}</Text>
+                    <View style={styles.colNomeIrrf}>
+                      <Text style={styles.text}>{item.proprietarioNome || 'N/A'}</Text>
+                      <Text style={styles.docLine}>
+                        {docLabel}
+                        {exibeCota ? ` • Cota: ${formatPercent(item.percentualCota)}` : ''}
+                      </Text>
+                    </View>
+                    <Text style={[styles.colDocIrrf, styles.text]}>{item.inquilinoNome || 'N/A'}</Text>
+                    <Text style={[styles.colValIrrf, styles.text]}>{formatCurrency(item.totalRendimento)}</Text>
+                    <Text style={[styles.colIrrfVal, styles.text, { color: '#92400e' }]}>
+                      {formatCurrency(item.totalIrrf || 0)}
+                    </Text>
+                    <Text style={[styles.colComIrrf, styles.text]}>{formatCurrency(item.totalComissao)}</Text>
+                  </View>
+                );
+              })}
 
               <View style={styles.totalRow} wrap={false}>
                 <Text style={[styles.bold, { width: '59%' }]}>SUBTOTAL — CONTRATOS ADMINISTRADOS</Text>
@@ -512,15 +528,25 @@ export const DimobPDF = ({
                 <Text style={[styles.colCom, styles.bold]}>Comissão / Taxa</Text>
               </View>
 
-              {itensDimob.map((item, index) => (
-                <View key={index} style={styles.row} wrap={false}>
-                  <Text style={[styles.colCid, styles.text, styles.bold]}>{item.contratoCodigo || 'N/A'}</Text>
-                  <Text style={[styles.colNome, styles.text]}>{item.proprietarioNome || 'N/A'}</Text>
-                  <Text style={[styles.colDoc, styles.text]}>{item.inquilinoNome || 'N/A'}</Text>
-                  <Text style={[styles.colVal, styles.text]}>{formatCurrency(item.totalRendimento)}</Text>
-                  <Text style={[styles.colCom, styles.text]}>{formatCurrency(item.totalComissao)}</Text>
-                </View>
-              ))}
+              {itensDimob.map((item, index) => {
+                const exibeCota = typeof item.percentualCota === 'number' && item.percentualCota < 100;
+                const docLabel = item.proprietarioDocumento || 'N/I';
+                return (
+                  <View key={`${item.contratoId || 'c'}_${item.locadorId || index}`} style={styles.row} wrap={false}>
+                    <Text style={[styles.colCid, styles.text, styles.bold]}>{item.contratoCodigo || 'N/A'}</Text>
+                    <View style={styles.colNome}>
+                      <Text style={styles.text}>{item.proprietarioNome || 'N/A'}</Text>
+                      <Text style={styles.docLine}>
+                        {docLabel}
+                        {exibeCota ? ` • Cota: ${formatPercent(item.percentualCota)}` : ''}
+                      </Text>
+                    </View>
+                    <Text style={[styles.colDoc, styles.text]}>{item.inquilinoNome || 'N/A'}</Text>
+                    <Text style={[styles.colVal, styles.text]}>{formatCurrency(item.totalRendimento)}</Text>
+                    <Text style={[styles.colCom, styles.text]}>{formatCurrency(item.totalComissao)}</Text>
+                  </View>
+                );
+              })}
 
               <View style={styles.totalRow} wrap={false}>
                 <Text style={[styles.bold, { width: '66%' }]}>SUBTOTAL — CONTRATOS ADMINISTRADOS</Text>
@@ -542,16 +568,21 @@ export const DimobPDF = ({
             </Text>
             {contratosComMatriz.map((item, idx) => {
               const mesesMap = item.mesesDetalhados || {};
-              let somaRend = 0;
-              let somaIrrf = 0;
-              let somaCom = 0;
+              let somaRendCents = 0;
+              let somaIrrfCents = 0;
+              let somaComCents = 0;
 
               for (let m = 1; m <= 12; m += 1) {
                 const cell = mesesMap[m];
-                somaRend += Number(cell?.rendimentoBruto || 0);
-                somaIrrf += Number(cell?.irrfRetido || 0);
-                somaCom += Number(cell?.comissao || 0);
+                somaRendCents += Math.round(Number(cell?.rendimentoBruto || 0) * 100);
+                somaIrrfCents += Math.round(Number(cell?.irrfRetido || 0) * 100);
+                somaComCents += Math.round(Number(cell?.comissao || 0) * 100);
               }
+
+              const somaRend = somaRendCents / 100;
+              const somaIrrf = somaIrrfCents / 100;
+              const somaCom = somaComCents / 100;
+              const exibeCota = typeof item.percentualCota === 'number' && item.percentualCota < 100;
 
               const renderHalfRows = (startMes: number) =>
                 [0, 1, 2, 3, 4, 5].map(offset => {
@@ -582,12 +613,13 @@ export const DimobPDF = ({
                 });
 
               return (
-                <View key={item.contratoId || idx} style={styles.monthCard} wrap={false}>
+                <View key={`${item.contratoId || 'c'}_${item.locadorId || idx}`} style={styles.monthCard} wrap={false}>
                   <View style={styles.monthCardHeader}>
                     <Text style={[styles.text, styles.bold]}>
                       {item.contratoCodigo || 'N/A'} — Locador: {item.proprietarioNome || 'N/A'} (
-                      {item.proprietarioDocumento || 'N/I'}) • Locatário: {item.inquilinoNome || 'N/A'} (
-                      {item.inquilinoDocumento || 'N/I'})
+                      {item.proprietarioDocumento || 'N/I'})
+                      {exibeCota ? ` • Cota: ${formatPercent(item.percentualCota)}` : ''} • Locatário:{' '}
+                      {item.inquilinoNome || 'N/A'} ({item.inquilinoDocumento || 'N/I'})
                     </Text>
                     {item.imovelEndereco ? (
                       <Text style={styles.smallText}>

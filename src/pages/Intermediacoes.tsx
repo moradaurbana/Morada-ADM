@@ -16,6 +16,18 @@ import {
   CheckCircle2,
 } from 'lucide-react';
 import PainelPrevisibilidadeComissoes from '../components/PainelPrevisibilidadeComissoes';
+import {
+  EmptyState,
+  FilterBar,
+  PageHeader,
+  SkeletonCards,
+  SkeletonTable,
+  TruncatedText,
+  ViewToggle,
+  matchesMultiFieldSearch,
+  useDebouncedValue,
+  useViewPreferences,
+} from '../components/ui';
 
 export interface ParcelaComissao {
   id: string;
@@ -213,8 +225,11 @@ export default function Intermediacoes() {
   const [activeTab, setActiveTab] = useState<'painel' | 'negocios'>('painel');
 
   const [busca, setBusca] = useState('');
+  const debouncedBusca = useDebouncedValue(busca, 200);
   const [filtroTipo, setFiltroTipo] = useState<string>('todos');
   const [filtroEstagio, setFiltroEstagio] = useState<string>('todos');
+  const [sortBy, setSortBy] = useState<string>('recentes');
+  const { viewMode, setViewMode, density, toggleDensity } = useViewPreferences('intermediacoes', 'cards');
 
   // Modal State
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -717,54 +732,71 @@ export default function Intermediacoes() {
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
-  const filteredTransacoes = transacoes.filter(t => {
-    const imovel = t.imovelId ? imoveis.find(i => i.id === t.imovelId) : null;
-    const prop = t.proprietarioId ? proprietarios.find(p => p.id === t.proprietarioId) : null;
-    const cli = t.clienteId ? inquilinos.find(i => i.id === t.clienteId) : null;
+  const filteredTransacoes = transacoes
+    .filter(t => {
+      const imovel = t.imovelId ? imoveis.find(i => i.id === t.imovelId) : null;
+      const prop = t.proprietarioId ? proprietarios.find(p => p.id === t.proprietarioId) : null;
+      const cli = t.clienteId ? inquilinos.find(i => i.id === t.clienteId) : null;
 
-    const endTexto = t.imovelEndereco || imovel?.endereco || '';
-    const codTexto = t.imovelCodigo || imovel?.codigo || '';
-    const propTexto = t.proprietarioNome || prop?.nome || '';
-    const cliTexto = t.clienteNome || cli?.nome || '';
+      const endTexto = t.imovelEndereco || imovel?.endereco || '';
+      const codTexto = t.imovelCodigo || imovel?.codigo || '';
+      const propTexto = t.proprietarioNome || prop?.nome || '';
+      const cliTexto = t.clienteNome || cli?.nome || '';
 
-    const termo = busca.toLowerCase();
-    const matchBusca =
-      !termo ||
-      endTexto.toLowerCase().includes(termo) ||
-      codTexto.toLowerCase().includes(termo) ||
-      propTexto.toLowerCase().includes(termo) ||
-      cliTexto.toLowerCase().includes(termo);
+      const matchBusca = matchesMultiFieldSearch(debouncedBusca, [
+        endTexto,
+        codTexto,
+        propTexto,
+        cliTexto,
+        t.proprietarioDocumento,
+        t.clienteDocumento,
+      ]);
 
-    const matchTipo = filtroTipo === 'todos' || t.tipo === filtroTipo;
-    const matchEstagio = filtroEstagio === 'todos' || t.estagio === filtroEstagio;
+      const matchTipo = filtroTipo === 'todos' || t.tipo === filtroTipo;
+      const matchEstagio = filtroEstagio === 'todos' || t.estagio === filtroEstagio;
 
-    return matchBusca && matchTipo && matchEstagio;
-  });
+      return matchBusca && matchTipo && matchEstagio;
+    })
+    .sort((a, b) => {
+      if (sortBy === 'valor_desc') return (b.valorOperacao || 0) - (a.valorOperacao || 0);
+      if (sortBy === 'comissao_desc') return (b.valorComissaoTotal || 0) - (a.valorComissaoTotal || 0);
+      if (sortBy === 'nome') {
+        const aEnd = a.imovelEndereco || '';
+        const bEnd = b.imovelEndereco || '';
+        return aEnd.localeCompare(bEnd, 'pt-BR');
+      }
+      return 0;
+    });
+
+  const hasActiveFilters =
+    Boolean(busca.trim()) || filtroTipo !== 'todos' || filtroEstagio !== 'todos' || sortBy !== 'recentes';
+  const cellPad = density === 'compact' ? 'px-3 py-2' : 'px-4 py-3';
+  const countVenda = transacoes.filter(t => t.tipo === 'venda').length;
+  const countLocSemAdm = transacoes.filter(t => t.tipo === 'locacao_sem_adm').length;
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732] flex items-center gap-2">
-            <Briefcase className="text-[#F47B20]" />
-            Intermediações (Vendas e Locações sem Adm)
-          </h1>
-          <p className="text-gray-500">Gestão de negócios avulsos, parcelas de comissão e repasses a parceiros.</p>
-        </div>
-        <button
-          onClick={() => handleOpenModal()}
-          className="px-4 py-2.5 bg-[#F47B20] text-white rounded-xl hover:bg-[#d96a1b] font-semibold text-sm transition-colors flex items-center gap-2 shadow-sm"
-        >
-          <Plus size={18} />
-          Nova Intermediação
-        </button>
-      </div>
+      <PageHeader
+        title="Intermediações"
+        subtitle="Vendas e locações sem administração, parcelas de comissão e repasses a parceiros"
+        count={transacoes.length}
+        countLabel="negócios"
+        actions={
+          <button
+            onClick={() => handleOpenModal()}
+            className="px-4 py-2 bg-[#F47B20] text-white rounded-lg hover:bg-[#d96a1b] font-semibold text-sm transition-colors flex items-center gap-2 whitespace-nowrap shrink-0"
+          >
+            <Plus size={16} />
+            Nova Intermediação
+          </button>
+        }
+      />
 
       {/* Aviso isolado caso transacoes_intermediacao falhe (sem bloquear cadastros base) */}
       {erroIntermediacoes && (
-        <div className="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-900 text-sm flex items-start justify-between gap-3">
+        <div className="p-4 rounded-xl bg-red-50 border border-red-200 text-red-900 text-sm flex items-start justify-between gap-3">
           <div className="flex items-start gap-3">
-            <AlertCircle size={20} className="shrink-0 mt-0.5 text-red-600" />
+            <AlertCircle size={18} className="shrink-0 mt-0.5 text-red-600" />
             <div className="space-y-1">
               <p className="font-semibold">Erro na operação de intermediações</p>
               <p className="text-xs text-red-800">{erroIntermediacoes}</p>
@@ -782,15 +814,15 @@ export default function Intermediacoes() {
       )}
 
       {sucessoAcao && (
-        <div className="p-4 rounded-2xl bg-green-50 border border-green-200 text-green-900 text-sm flex items-center justify-between gap-3">
+        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-sm flex items-center justify-between gap-3">
           <div className="flex items-center gap-2.5">
-            <CheckCircle2 size={18} className="shrink-0 text-green-600" />
+            <CheckCircle2 size={18} className="shrink-0 text-emerald-600" />
             <span className="font-medium text-xs sm:text-sm">{sucessoAcao}</span>
           </div>
           <button
             type="button"
             onClick={() => setSucessoAcao(null)}
-            className="text-green-600 hover:text-green-900 p-1"
+            className="text-emerald-600 hover:text-emerald-900 p-1"
             title="Fechar aviso"
           >
             <X size={16} />
@@ -803,26 +835,29 @@ export default function Intermediacoes() {
         <button
           type="button"
           onClick={() => setActiveTab('painel')}
-          className={`px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+          className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
             activeTab === 'painel'
-              ? 'bg-[#1E2732] text-white shadow-sm'
+              ? 'bg-[#1E2732] text-white'
               : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
           }`}
         >
-          <TrendingUp size={16} className={activeTab === 'painel' ? 'text-[#F47B20]' : 'text-gray-400'} />
+          <TrendingUp size={15} className={activeTab === 'painel' ? 'text-[#F47B20]' : 'text-gray-400'} />
           Controle e Previsibilidade
         </button>
         <button
           type="button"
           onClick={() => setActiveTab('negocios')}
-          className={`px-4 py-2.5 rounded-xl text-sm font-semibold flex items-center gap-2 transition-colors ${
+          className={`px-4 py-2 rounded-lg text-sm font-semibold flex items-center gap-2 transition-colors whitespace-nowrap shrink-0 ${
             activeTab === 'negocios'
-              ? 'bg-[#1E2732] text-white shadow-sm'
+              ? 'bg-[#1E2732] text-white'
               : 'bg-white text-gray-600 border border-gray-200 hover:bg-gray-50'
           }`}
         >
-          <Briefcase size={16} className={activeTab === 'negocios' ? 'text-[#F47B20]' : 'text-gray-400'} />
-          Negócios e Cadastro ({transacoes.length})
+          <Briefcase size={15} className={activeTab === 'negocios' ? 'text-[#F47B20]' : 'text-gray-400'} />
+          Negócios e Cadastro
+          <span className={`tabular-nums text-xs ${activeTab === 'negocios' ? 'text-gray-300' : 'text-gray-400'}`}>
+            ({transacoes.length})
+          </span>
         </button>
       </div>
 
@@ -838,52 +873,173 @@ export default function Intermediacoes() {
           onAbrirTransacao={(t) => handleOpenModal(t)}
         />
       ) : (
-        <>
-          {/* Filtros e Busca */}
-          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-wrap items-center justify-between gap-4">
-            <div className="flex flex-wrap items-center gap-3 flex-1">
-              <div className="relative flex-1 min-w-[240px]">
-                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
-                <input
-                  type="text"
-                  placeholder="Buscar por imóvel, proprietário ou cliente..."
-                  value={busca}
-                  onChange={(e) => setBusca(e.target.value)}
-                  className="w-full pl-10 pr-4 py-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-                />
-              </div>
-              <select
-                value={filtroTipo}
-                onChange={(e) => setFiltroTipo(e.target.value)}
-                className="p-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-[#F47B20] outline-none bg-white"
-              >
-                <option value="todos">Todos os Tipos</option>
-                <option value="venda">Venda</option>
-                <option value="locacao_sem_adm">Locação sem Adm</option>
-              </select>
+        <div className="space-y-4">
+          <FilterBar
+            searchValue={busca}
+            onSearchChange={setBusca}
+            searchPlaceholder="Buscar por código, endereço, proprietário, cliente ou CPF/CNPJ..."
+            filters={[
+              { value: 'todos', label: 'Todos', count: transacoes.length },
+              { value: 'venda', label: 'Venda', count: countVenda },
+              { value: 'locacao_sem_adm', label: 'Locação s/ Adm', count: countLocSemAdm },
+            ]}
+            activeFilter={filtroTipo}
+            onFilterChange={setFiltroTipo}
+            sortValue={sortBy}
+            onSortChange={setSortBy}
+            sortOptions={[
+              { value: 'recentes', label: 'Ordem padrão' },
+              { value: 'valor_desc', label: 'Maior operação' },
+              { value: 'comissao_desc', label: 'Maior comissão' },
+              { value: 'nome', label: 'Endereço (A–Z)' },
+            ]}
+            resultCount={filteredTransacoes.length}
+            totalCount={transacoes.length}
+            hasActiveFilters={hasActiveFilters}
+            onClearFilters={() => {
+              setBusca('');
+              setFiltroTipo('todos');
+              setFiltroEstagio('todos');
+              setSortBy('recentes');
+            }}
+            extraControls={
               <select
                 value={filtroEstagio}
                 onChange={(e) => setFiltroEstagio(e.target.value)}
-                className="p-2 border border-gray-300 rounded-xl text-sm focus:ring-2 focus:ring-[#F47B20] outline-none bg-white"
+                className="h-9 px-2.5 border border-gray-200 rounded-lg text-xs font-medium text-gray-700 focus:ring-2 focus:ring-[#F47B20] outline-none bg-white"
+                aria-label="Filtrar por estágio"
               >
-                <option value="todos">Todos os Estágios</option>
+                <option value="todos">Todos os estágios</option>
                 <option value="em_negociacao">Em Negociação</option>
                 <option value="previsto">Previsto</option>
                 <option value="fechado">Fechado</option>
                 <option value="cancelado">Cancelado</option>
               </select>
-            </div>
-          </div>
+            }
+            rightSlot={
+              <ViewToggle
+                viewMode={viewMode}
+                onViewModeChange={setViewMode}
+                density={density}
+                onToggleDensity={toggleDensity}
+              />
+            }
+          />
 
           {/* Listagem */}
           {loading ? (
-            <div className="py-12 text-center text-gray-500">Carregando intermediações...</div>
+            viewMode === 'table' ? <SkeletonTable rows={6} cols={6} /> : <SkeletonCards count={6} />
           ) : filteredTransacoes.length === 0 ? (
-            <div className="bg-white p-12 rounded-2xl text-center border border-gray-100 text-gray-500">
-              Nenhuma transação de intermediação encontrada.
+            <EmptyState
+              icon={<Briefcase size={24} className="text-gray-400" />}
+              title="Nenhuma intermediação encontrada"
+              description={
+                hasActiveFilters
+                  ? 'Ajuste a busca ou limpe os filtros para ver outros negócios.'
+                  : 'Cadastre uma venda ou locação sem administração para acompanhar comissões.'
+              }
+              actionLabel={hasActiveFilters ? 'Limpar filtros' : 'Nova Intermediação'}
+              onAction={
+                hasActiveFilters
+                  ? () => {
+                      setBusca('');
+                      setFiltroTipo('todos');
+                      setFiltroEstagio('todos');
+                      setSortBy('recentes');
+                    }
+                  : () => handleOpenModal()
+              }
+            />
+          ) : viewMode === 'table' ? (
+            <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+              <div className="overflow-x-auto">
+                <table className="w-full text-left border-collapse text-sm">
+                  <thead>
+                    <tr className="bg-gray-50 border-b border-gray-200 text-xs uppercase tracking-wide text-gray-500">
+                      <th className={`${cellPad} font-semibold`}>Imóvel</th>
+                      <th className={`${cellPad} font-semibold whitespace-nowrap`}>Tipo / Estágio</th>
+                      <th className={`${cellPad} font-semibold`}>Partes</th>
+                      <th className={`${cellPad} font-semibold text-right whitespace-nowrap`}>Operação</th>
+                      <th className={`${cellPad} font-semibold text-right whitespace-nowrap`}>Comissão</th>
+                      <th className={`${cellPad} font-semibold text-right whitespace-nowrap`}>Recebido</th>
+                      <th className={`${cellPad} font-semibold text-right whitespace-nowrap`}>Ações</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100">
+                    {filteredTransacoes.map((t) => {
+                      const imovel = t.imovelId ? imoveis.find(i => i.id === t.imovelId) : null;
+                      const prop = t.proprietarioId ? proprietarios.find(p => p.id === t.proprietarioId) : null;
+                      const cli = t.clienteId ? inquilinos.find(i => i.id === t.clienteId) : null;
+                      const enderecoExibicao = t.imovelEndereco || imovel?.endereco || 'Imóvel não informado';
+                      const codigoExibicao = t.imovelCodigo || imovel?.codigo;
+                      const propExibicao = t.proprietarioNome || prop?.nome || 'N/A';
+                      const cliExibicao = t.clienteNome || cli?.nome || 'N/A';
+                      const totalParcelasRecebidas =
+                        t.parcelas?.filter(p => p.status === 'Recebido').reduce((acc, p) => acc + p.valor, 0) || 0;
+
+                      return (
+                        <tr key={t.id} className="hover:bg-gray-50/80 transition-colors">
+                          <td className={`${cellPad} max-w-[260px]`}>
+                            <TruncatedText text={enderecoExibicao} className="font-medium text-[#1E2732] block" />
+                            <div className="text-xs text-gray-500 tabular-nums mt-0.5">
+                              {codigoExibicao ? `${codigoExibicao} · ` : ''}
+                              {t.parcelas?.length || 0} parc. · {t.repassesParceiros?.length || 0} parc. ext.
+                            </div>
+                          </td>
+                          <td className={`${cellPad} whitespace-nowrap`}>
+                            <div className="text-xs font-medium text-[#1E2732]">
+                              {t.tipo === 'venda' ? 'Venda' : 'Locação s/ Adm'}
+                            </div>
+                            <div className="text-xs text-gray-500 mt-0.5">
+                              {ESTAGIO_LABELS[t.estagio] || t.estagio}
+                            </div>
+                          </td>
+                          <td className={`${cellPad} max-w-[220px]`}>
+                            <div className="text-xs text-gray-800 truncate" title={`Vendedor/Locador: ${propExibicao}`}>
+                              {propExibicao}
+                            </div>
+                            <div className="text-xs text-gray-500 truncate mt-0.5" title={`Comprador/Cliente: ${cliExibicao}`}>
+                              {cliExibicao}
+                            </div>
+                          </td>
+                          <td className={`${cellPad} text-right font-medium text-[#1E2732] tabular-nums whitespace-nowrap`}>
+                            {formatCurrency(t.valorOperacao)}
+                          </td>
+                          <td className={`${cellPad} text-right font-semibold text-[#F47B20] tabular-nums whitespace-nowrap`}>
+                            {formatCurrency(t.valorComissaoTotal)}
+                          </td>
+                          <td className={`${cellPad} text-right text-emerald-700 font-medium tabular-nums whitespace-nowrap`}>
+                            {formatCurrency(totalParcelasRecebidas)}
+                          </td>
+                          <td className={`${cellPad} text-right whitespace-nowrap`}>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => handleOpenModal(t)}
+                                className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-md transition-colors"
+                                title="Editar"
+                              >
+                                <Edit3 size={15} />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => handleOpenDeleteModal(t)}
+                                className="p-1.5 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors"
+                                title="Excluir"
+                              >
+                                <Trash2 size={15} />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
             </div>
           ) : (
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {filteredTransacoes.map((t) => {
                 const imovel = t.imovelId ? imoveis.find(i => i.id === t.imovelId) : null;
                 const prop = t.proprietarioId ? proprietarios.find(p => p.id === t.proprietarioId) : null;
@@ -900,81 +1056,72 @@ export default function Intermediacoes() {
                 return (
                   <div
                     key={t.id}
-                    className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 hover:shadow-md transition-all flex flex-col justify-between"
+                    className="bg-white p-4 rounded-xl border border-gray-200 hover:border-gray-300 transition-colors flex flex-col justify-between gap-3"
                   >
                     <div className="space-y-3">
-                      <div className="flex items-center justify-between gap-2">
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border ${
-                            t.tipo === 'venda'
-                              ? 'bg-purple-50 text-purple-700 border-purple-200'
-                              : 'bg-orange-50 text-orange-700 border-orange-200'
-                          }`}
-                        >
-                          {t.tipo === 'venda' ? 'Venda de Imóvel' : 'Locação sem Adm'}
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className={t.tipo === 'venda' ? 'font-semibold text-purple-700' : 'font-semibold text-[#C25E12]'}>
+                          {t.tipo === 'venda' ? 'Venda de Imóvel' : 'Locação s/ Adm'}
                         </span>
-                        <span
-                          className={`text-[10px] font-bold uppercase px-2.5 py-1 rounded-full border ${
-                            ESTAGIO_COLORS[t.estagio] || 'bg-gray-100 text-gray-700'
-                          }`}
-                        >
+                        <span className="text-gray-500 font-medium">
                           {ESTAGIO_LABELS[t.estagio] || t.estagio}
                         </span>
                       </div>
 
                       <div>
                         <h3
-                          className="font-bold text-[#1E2732] text-sm line-clamp-2 flex items-start gap-1.5"
+                          className="font-semibold text-[#1E2732] text-sm line-clamp-2 flex items-start gap-1.5"
                           title={enderecoExibicao}
                         >
-                          <Building size={15} className="text-gray-400 shrink-0 mt-0.5" />
+                          <Building size={14} className="text-gray-400 shrink-0 mt-0.5" />
                           <span>
-                            {codigoExibicao ? `[${codigoExibicao}] ` : ''}
+                            {codigoExibicao ? (
+                              <span className="tabular-nums text-gray-500 mr-1">{codigoExibicao} ·</span>
+                            ) : null}
                             {enderecoExibicao}
                           </span>
                         </h3>
-                        <p className="text-xs text-gray-500 mt-1.5">
-                          <strong>Proprietário/Vendedor:</strong> {propExibicao}
+                        <p className="text-xs text-gray-500 mt-1.5 truncate" title={propExibicao}>
+                          <span className="text-gray-400">Prop.:</span> {propExibicao}
                         </p>
-                        <p className="text-xs text-gray-500">
-                          <strong>Cliente/Comprador:</strong> {cliExibicao}
+                        <p className="text-xs text-gray-500 truncate" title={cliExibicao}>
+                          <span className="text-gray-400">Cliente:</span> {cliExibicao}
                         </p>
                       </div>
 
-                      <div className="grid grid-cols-2 gap-2 pt-2 border-t border-gray-100 text-xs">
+                      <div className="grid grid-cols-2 gap-3 pt-3 border-t border-gray-100 text-xs">
                         <div>
                           <span className="text-gray-400 block">Valor Operação</span>
-                          <span className="font-bold text-[#1E2732]">{formatCurrency(t.valorOperacao)}</span>
+                          <span className="font-semibold text-[#1E2732] tabular-nums">{formatCurrency(t.valorOperacao)}</span>
                         </div>
                         <div>
                           <span className="text-gray-400 block">Comissão Total</span>
-                          <span className="font-bold text-[#F47B20]">{formatCurrency(t.valorComissaoTotal)}</span>
+                          <span className="font-semibold text-[#F47B20] tabular-nums">{formatCurrency(t.valorComissaoTotal)}</span>
                         </div>
                       </div>
 
-                      <div className="text-[11px] text-gray-500 flex justify-between items-center bg-gray-50 p-2 rounded-xl">
-                        <span>Parcelas: {t.parcelas?.length || 0}</span>
-                        <span>Recebido: {formatCurrency(totalParcelasRecebidas)}</span>
-                        <span>Parceiros: {t.repassesParceiros?.length || 0}</span>
+                      <div className="text-[11px] text-gray-500 flex items-center justify-between gap-2 tabular-nums">
+                        <span>{t.parcelas?.length || 0} parcelas · {t.repassesParceiros?.length || 0} parceiros</span>
+                        <span className="text-emerald-700 font-medium">Rec.: {formatCurrency(totalParcelasRecebidas)}</span>
                       </div>
                     </div>
 
-                    <div className="flex items-center justify-end gap-2 pt-4 mt-4 border-t border-gray-100">
+                    <div className="flex items-center justify-end gap-1 pt-2 border-t border-gray-100">
                       <button
                         type="button"
                         onClick={() => handleOpenModal(t)}
-                        className="p-2 text-gray-600 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
+                        className="px-2.5 py-1.5 text-xs font-medium text-gray-700 hover:text-[#F47B20] hover:bg-orange-50 rounded-md transition-colors inline-flex items-center gap-1"
                         title="Editar"
                       >
-                        <Edit3 size={16} />
+                        <Edit3 size={13} /> Editar
                       </button>
                       <button
                         type="button"
                         onClick={() => handleOpenDeleteModal(t)}
-                        className="p-2 text-red-500 hover:bg-red-50 rounded-lg transition-colors"
+                        className="px-2.5 py-1.5 text-xs font-medium text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-md transition-colors inline-flex items-center gap-1"
                         title="Excluir"
                       >
-                        <Trash2 size={16} />
+                        <Trash2 size={13} /> Excluir
                       </button>
                     </div>
                   </div>
@@ -982,7 +1129,7 @@ export default function Intermediacoes() {
               })}
             </div>
           )}
-        </>
+        </div>
       )}
 
       {/* Modal de Cadastro / Edição */}

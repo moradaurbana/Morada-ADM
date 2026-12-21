@@ -5,8 +5,9 @@ import path from 'path';
 import { fileURLToPath } from 'url';
 import dotenv from 'dotenv';
 import nodemailer from 'nodemailer';
-import { initializeApp, getApps, getApp } from 'firebase-admin/app';
-import { getAuth } from 'firebase-admin/auth';
+import { initializeApp, getApps, getApp, type App } from 'firebase-admin/app';
+import { getAuth, type DecodedIdToken } from 'firebase-admin/auth';
+import { getFirestore, type Firestore } from 'firebase-admin/firestore';
 import { BackendSchedulerService } from './server/schedulerService';
 
 dotenv.config();
@@ -14,34 +15,129 @@ dotenv.config();
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-// Inicializa Firebase Admin apenas para verificação de ID Token (não requer IAM)
+type UserRole = 'admin' | 'operador' | 'leitor';
+const VALID_ROLES = new Set<UserRole>(['admin', 'operador', 'leitor']);
+const BOOTSTRAP_ADMIN_EMAIL = (process.env.BOOTSTRAP_ADMIN_EMAIL || 'jeferson.bernardes2024@gmail.com')
+  .trim()
+  .toLowerCase();
+
+interface RequestAccessInfo {
+  uid: string;
+  email: string;
+  role: UserRole;
+  ativo: boolean;
+}
+
+// Inicializa Firebase Admin (usa Application Default Credentials em VPS/GCP)
+let adminApp: App | null = null;
+let adminDb: Firestore | null = null;
 try {
   const firebaseConfigPath = path.join(process.cwd(), 'firebase-applet-config.json');
   if (fs.existsSync(firebaseConfigPath)) {
     const firebaseConfig = JSON.parse(fs.readFileSync(firebaseConfigPath, 'utf8'));
     if (firebaseConfig?.projectId && firebaseConfig.projectId !== 'remixed-project-id') {
-      if (!getApps().length) {
-        initializeApp({ projectId: firebaseConfig.projectId });
-      } else {
-        getApp();
-      }
+      adminApp = getApps().length
+        ? getApp()
+        : initializeApp({ projectId: firebaseConfig.projectId });
+      const dbId = typeof firebaseConfig.firestoreDatabaseId === 'string'
+        ? firebaseConfig.firestoreDatabaseId.trim()
+        : '';
+      adminDb = dbId && dbId !== '(default)'
+        ? getFirestore(adminApp, dbId)
+        : getFirestore(adminApp);
     }
   }
 } catch (err) {
-  console.error('Aviso ao inicializar Firebase Admin para auth:', err);
+  console.error('Aviso ao inicializar Firebase Admin:', err);
 }
+
+const smtpPort = Number(process.env.SMTP_PORT) || 587;
+const smtpSecure = process.env.SMTP_SECURE
+  ? process.env.SMTP_SECURE.trim().toLowerCase() === 'true'
+  : smtpPort === 465;
 
 const transporter = nodemailer.createTransport({
   host: process.env.SMTP_HOST,
-  port: Number(process.env.SMTP_PORT) || 587,
-  secure: false,
+  port: smtpPort,
+  secure: smtpSecure,
   auth: {
     user: process.env.SMTP_USER,
     pass: process.env.SMTP_PASS,
   },
 });
 
-const requireFirebaseAuth = async (req: express.Request, res: express.Response, next: express.NextFunction) => {
+const EMAIL_SINGLE_REGEX = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]{2,}$/;
+
+function isSmtpConfigured(): boolean {
+  return Boolean(process.env.SMTP_HOST && process.env.SMTP_USER && process.env.SMTP_PASS);
+}
+
+function getAllowedEmailDomains(): string[] {
+  const raw = (process.env.SMTP_ALLOWED_RECIPIENT_DOMAINS || '').trim();
+  if (!raw) return [];
+  return raw
+    .split(',')
+    .map((d) => d.trim().toLowerCase().replace(/^@/, ''))
+    .filter(Boolean);
+}
+
+function isValidRole(value: unknown): value is UserRole {
+  return typeof value === 'string' && VALID_ROLES.has(value as UserRole);
+}
+
+async function resolveUserAccess(decoded: DecodedIdToken): Promise<RequestAccessInfo | null> {
+  const email = String(decoded.email || '').trim().toLowerCase();
+  const isBootstrapAdmin = Boolean(
+    email && email === BOOTSTRAP_ADMIN_EMAIL && decoded.email_verified === true
+  );
+
+  // 1. Consulta documento autoritativo em usuarios/{uid} via Admin SDK (quando IAM disponível)
+  if (adminDb) {
+    try {
+      const snap = await adminDb.collection('usuarios').doc(decoded.uid).get();
+      if (snap.exists) {
+        const data = snap.data() || {};
+        const docStatus = String(data.status || '').toLowerCase();
+        const isDisabled =
+          data.ativo === false || docStatus === 'inativo' || docStatus === 'desativado';
+        const isPending = docStatus === 'pendente' || data.role === 'pendente';
+
+        if (isDisabled || isPending) {
+          return null;
+        }
+        if (isValidRole(data.role)) {
+          return { uid: decoded.uid, email, role: data.role, ativo: true };
+        }
+      }
+    } catch (err) {
+      // Não faz fallback permissivo; prossegue apenas para claims verificadas ou bootstrap admin
+      console.warn('Aviso ao consultar perfil de usuário no Firestore via Admin SDK:', (err as Error)?.message || err);
+    }
+  }
+
+  // 2. Fallback seguro para custom claims assinadas pelo servidor
+  if ((decoded as any).ativo !== false && isValidRole((decoded as any).role)) {
+    return {
+      uid: decoded.uid,
+      email,
+      role: (decoded as any).role as UserRole,
+      ativo: true,
+    };
+  }
+
+  // 3. Bootstrap do administrador inicial verificado
+  if (isBootstrapAdmin) {
+    return { uid: decoded.uid, email, role: 'admin', ativo: true };
+  }
+
+  return null;
+}
+
+const requireFirebaseAuth = async (
+  req: express.Request,
+  res: express.Response,
+  next: express.NextFunction
+) => {
   try {
     const authHeader = req.headers.authorization;
     if (!authHeader || !authHeader.startsWith('Bearer ')) {
@@ -52,12 +148,37 @@ const requireFirebaseAuth = async (req: express.Request, res: express.Response, 
       return res.status(401).json({ error: 'Token de autenticação inválido.' });
     }
     const decoded = await getAuth().verifyIdToken(idToken);
+    const access = await resolveUserAccess(decoded);
+    if (!access) {
+      return res.status(403).json({
+        error: 'Acesso negado: conta pendente, inativa ou sem permissão atribuída.',
+      });
+    }
     (req as any).user = decoded;
+    (req as any).access = access;
     next();
-  } catch (error) {
+  } catch {
     return res.status(401).json({ error: 'Sessão inválida ou expirada. Faça login novamente.' });
   }
 };
+
+function requireRoles(allowedRoles: UserRole[]) {
+  const allowed = new Set(allowedRoles);
+  return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+    void requireFirebaseAuth(req, res, () => {
+      const access = (req as any).access as RequestAccessInfo | undefined;
+      if (!access || !allowed.has(access.role)) {
+        return res.status(403).json({
+          error: 'Permissão insuficiente para executar esta operação.',
+        });
+      }
+      next();
+    });
+  };
+}
+
+const requireOperadorOrAdmin = requireRoles(['admin', 'operador']);
+const requireAdmin = requireRoles(['admin']);
 
 function isPrivateOrLoopbackHost(hostname: string): boolean {
   const host = hostname.toLowerCase().replace(/^\[|\]$/g, '');
@@ -203,7 +324,7 @@ function resolveAttachmentMeta(mimeType: string, fileName: string, fallbackBase:
 
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   // Middleware para JSON (suporte a múltiplos comprovantes em base64 na conferência)
   app.use(express.json({ limit: '35mb' }));
@@ -272,7 +393,7 @@ async function startServer() {
   }
 
   // Rota para verificar status da Evolution API (protegida)
-  app.get('/api/whatsapp/status', requireFirebaseAuth, async (req, res) => {
+  app.get('/api/whatsapp/status', requireOperadorOrAdmin, async (req, res) => {
     const cfg = getValidatedEvolutionConfig();
     if (!cfg.configured) {
       return res.json({
@@ -300,7 +421,7 @@ async function startServer() {
   });
 
   // Rota para sincronizar/reconectar instância da Evolution API (protegida)
-  app.post('/api/whatsapp/reconnect', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/whatsapp/reconnect', requireOperadorOrAdmin, async (req, res) => {
     const cfg = getValidatedEvolutionConfig();
     if (!cfg.configured) {
       return res.json({
@@ -394,7 +515,7 @@ async function startServer() {
   });
 
   // Rota para envio de Prestação de Contas + Boleto via Evolution API (protegida)
-  app.post('/api/whatsapp/send-cobranca', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/whatsapp/send-cobranca', requireOperadorOrAdmin, async (req, res) => {
     try {
       const cfg = getValidatedEvolutionConfig();
       if (!cfg.configured) {
@@ -562,7 +683,7 @@ async function startServer() {
   });
 
   // Rota para envio de Prestação + Comprovantes do Proprietário via Evolution API (protegida)
-  app.post('/api/whatsapp/send-repasse', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/whatsapp/send-repasse', requireOperadorOrAdmin, async (req, res) => {
     try {
       const cfg = getValidatedEvolutionConfig();
       if (!cfg.configured) {
@@ -726,7 +847,7 @@ async function startServer() {
   });
 
   // Rota para envio de alertas operacionais ao administrador via Evolution API (protegida)
-  app.post('/api/whatsapp/send-admin-alert', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/whatsapp/send-admin-alert', requireOperadorOrAdmin, async (req, res) => {
     try {
       const cfg = getValidatedEvolutionConfig();
       if (!cfg.configured) {
@@ -785,12 +906,43 @@ async function startServer() {
     }
   });
 
-  // Rota para envio de e-mails
-  app.post('/api/send-email', requireFirebaseAuth, async (req, res) => {
+  // Rota para envio de e-mails (protegida por RBAC e validação estrita)
+  app.post('/api/send-email', requireOperadorOrAdmin, async (req, res) => {
     try {
-      const { to, subject, text } = req.body;
-      
-      if (!process.env.SMTP_HOST || !process.env.SMTP_USER || !process.env.SMTP_PASS) {
+      const rawTo = req.body?.to;
+      const rawSubject = req.body?.subject;
+      const rawText = req.body?.text;
+
+      if (typeof rawTo !== 'string' || typeof rawSubject !== 'string' || typeof rawText !== 'string') {
+        return res.status(400).json({ error: 'Destinatário, assunto e mensagem são obrigatórios.' });
+      }
+
+      const to = rawTo.trim().toLowerCase();
+      const subject = rawSubject.replace(/[\r\n]+/g, ' ').trim();
+      const text = rawText.trim();
+
+      if (to.length > 254 || !EMAIL_SINGLE_REGEX.test(to)) {
+        return res.status(400).json({ error: 'Endereço de e-mail do destinatário inválido.' });
+      }
+
+      const allowedDomains = getAllowedEmailDomains();
+      if (allowedDomains.length > 0) {
+        const recipientDomain = to.split('@')[1] || '';
+        if (!allowedDomains.includes(recipientDomain)) {
+          return res.status(403).json({
+            error: 'Domínio de destinatário não autorizado para envio SMTP.',
+          });
+        }
+      }
+
+      if (!subject || subject.length > 200) {
+        return res.status(400).json({ error: 'Assunto inválido (máx. 200 caracteres).' });
+      }
+      if (!text || text.length > 20000) {
+        return res.status(400).json({ error: 'Corpo do e-mail inválido (máx. 20.000 caracteres).' });
+      }
+
+      if (!isSmtpConfigured()) {
         return res.status(500).json({ error: 'Configurações de SMTP ausentes.' });
       }
 
@@ -801,23 +953,306 @@ async function startServer() {
         text,
       });
 
-      res.json({ success: true });
+      return res.json({ success: true });
     } catch (error) {
       console.error('Erro ao enviar email:', error);
-      res.status(500).json({ error: 'Falha ao enviar email' });
+      return res.status(500).json({ error: 'Falha ao enviar email' });
+    }
+  });
+
+  // =========================================================================
+  // Gestão Administrativa de Usuários (Firebase Admin SDK — somente admin)
+  // =========================================================================
+  const mapAdminSdkError = (error: any, fallbackMessage: string): { status: number; error: string } => {
+    const code = String(error?.code || '');
+    const msg = String(error?.message || '');
+    if (
+      msg.includes('SERVICE_DISABLED') ||
+      msg.includes('accessNotConfigured') ||
+      msg.includes('identitytoolkit.googleapis.com')
+    ) {
+      return {
+        status: 502,
+        error:
+          'Identity Toolkit API desabilitada ou sem permissão para a conta de serviço deste ambiente. No projeto Firebase de destino (ou na VPS com ADC), habilite a Identity Toolkit API e conceda roles/firebaseauth.admin e roles/datastore.user à conta de serviço do servidor.',
+      };
+    }
+    if (
+      code === 'auth/insufficient-permission' ||
+      code === 'permission-denied' ||
+      code === '7' ||
+      msg.includes('PERMISSION_DENIED') ||
+      msg.includes('Missing or insufficient permissions')
+    ) {
+      return {
+        status: 502,
+        error:
+          'Permissão IAM insuficiente no servidor para acessar Firebase Auth/Firestore Admin (necessário roles/firebaseauth.admin e roles/datastore.user na conta de serviço do ambiente).',
+      };
+    }
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        status: 400,
+        error: 'O login por e-mail/senha não está habilitado no Firebase Authentication.',
+      };
+    }
+    return { status: 500, error: fallbackMessage };
+  };
+
+  app.get('/api/admin/users', requireAdmin, async (_req, res) => {
+    try {
+      if (!adminDb) {
+        return res.status(503).json({ error: 'Firestore Admin não está inicializado no servidor.' });
+      }
+      const [authList, docsSnap] = await Promise.all([
+        getAuth().listUsers(1000),
+        adminDb.collection('usuarios').get(),
+      ]);
+
+      const profileByUid = new Map<string, Record<string, any>>();
+      docsSnap.forEach((d) => profileByUid.set(d.id, d.data() || {}));
+
+      const users = authList.users.map((u) => {
+        const profile = profileByUid.get(u.uid) || {};
+        const docStatus = String(profile.status || '').toLowerCase();
+        const ativo = !u.disabled && profile.ativo !== false && docStatus !== 'inativo';
+        const role = isValidRole(profile.role)
+          ? profile.role
+          : isValidRole((u.customClaims as any)?.role)
+          ? ((u.customClaims as any).role as UserRole)
+          : (u.email || '').toLowerCase() === BOOTSTRAP_ADMIN_EMAIL
+          ? 'admin'
+          : 'leitor';
+
+        return {
+          uid: u.uid,
+          email: u.email || profile.email || '',
+          nome: profile.nome || u.displayName || '',
+          role,
+          ativo,
+          disabledInAuth: Boolean(u.disabled),
+          emailVerified: Boolean(u.emailVerified),
+          createdAt: profile.createdAt || u.metadata.creationTime || '',
+          lastSignInTime: u.metadata.lastSignInTime || null,
+        };
+      });
+
+      users.sort((a, b) => a.email.localeCompare(b.email));
+      return res.json({ users });
+    } catch (error: any) {
+      console.error('Erro ao listar usuários:', error);
+      const mapped = mapAdminSdkError(error, 'Falha ao listar usuários.');
+      return res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/admin/users', requireAdmin, async (req, res) => {
+    try {
+      if (!adminDb) {
+        return res.status(503).json({ error: 'Firestore Admin não está inicializado no servidor.' });
+      }
+      const actor = (req as any).access as RequestAccessInfo;
+      const email = String(req.body?.email || '').trim().toLowerCase();
+      const nome = String(req.body?.nome || '').trim().slice(0, 160);
+      const password = String(req.body?.password || '');
+      const role = req.body?.role;
+      const ativo = req.body?.ativo !== false;
+
+      if (!email || email.length > 254 || !EMAIL_SINGLE_REGEX.test(email)) {
+        return res.status(400).json({ error: 'Informe um e-mail válido.' });
+      }
+      if (!nome || nome.length < 2) {
+        return res.status(400).json({ error: 'Informe o nome do usuário.' });
+      }
+      if (password.length < 8 || password.length > 128) {
+        return res.status(400).json({ error: 'A senha inicial deve ter entre 8 e 128 caracteres.' });
+      }
+      if (!isValidRole(role)) {
+        return res.status(400).json({ error: 'Permissão inválida. Use admin, operador ou leitor.' });
+      }
+
+      const nowIso = new Date().toISOString();
+      const created = await getAuth().createUser({
+        email,
+        password,
+        displayName: nome,
+        disabled: !ativo,
+        emailVerified: false,
+      });
+
+      try {
+        await getAuth().setCustomUserClaims(created.uid, { role, ativo });
+        await adminDb.collection('usuarios').doc(created.uid).set({
+          uid: created.uid,
+          email,
+          nome,
+          role,
+          ativo,
+          status: ativo ? 'ativo' : 'inativo',
+          createdAt: nowIso,
+          updatedAt: nowIso,
+          createdBy: actor.email || actor.uid,
+          updatedBy: actor.email || actor.uid,
+        });
+      } catch (persistErr) {
+        await getAuth().deleteUser(created.uid).catch(() => {});
+        throw persistErr;
+      }
+
+      return res.status(201).json({
+        user: {
+          uid: created.uid,
+          email,
+          nome,
+          role,
+          ativo,
+          disabledInAuth: !ativo,
+          emailVerified: false,
+          createdAt: nowIso,
+          lastSignInTime: null,
+        },
+      });
+    } catch (error: any) {
+      const code = String(error?.code || '');
+      if (code === 'auth/email-already-exists') {
+        return res.status(409).json({ error: 'Já existe uma conta com este e-mail.' });
+      }
+      if (code === 'auth/invalid-password') {
+        return res.status(400).json({ error: 'A senha informada não atende aos requisitos mínimos.' });
+      }
+      console.error('Erro ao criar usuário:', error);
+      const mapped = mapAdminSdkError(error, 'Falha ao criar usuário.');
+      return res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.patch('/api/admin/users/:uid', requireAdmin, async (req, res) => {
+    try {
+      if (!adminDb) {
+        return res.status(503).json({ error: 'Firestore Admin não está inicializado no servidor.' });
+      }
+      const actor = (req as any).access as RequestAccessInfo;
+      const targetUid = String(req.params.uid || '').trim();
+      if (!targetUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+        return res.status(400).json({ error: 'UID de usuário inválido.' });
+      }
+
+      const authUser = await getAuth().getUser(targetUid);
+      const docRef = adminDb.collection('usuarios').doc(targetUid);
+      const docSnap = await docRef.get();
+      const existing = docSnap.exists ? docSnap.data() || {} : {};
+
+      const nextNome =
+        req.body?.nome !== undefined
+          ? String(req.body.nome || '').trim().slice(0, 160)
+          : String(existing.nome || authUser.displayName || '');
+      const nextRole = req.body?.role !== undefined ? req.body.role : existing.role;
+      const nextAtivo =
+        req.body?.ativo !== undefined ? Boolean(req.body.ativo) : existing.ativo !== false && !authUser.disabled;
+
+      if (!isValidRole(nextRole)) {
+        return res.status(400).json({ error: 'Permissão inválida. Use admin, operador ou leitor.' });
+      }
+      if (targetUid === actor.uid && (!nextAtivo || nextRole !== 'admin')) {
+        return res.status(400).json({
+          error: 'Você não pode desativar sua própria conta nem remover sua própria permissão de admin.',
+        });
+      }
+
+      await getAuth().updateUser(targetUid, {
+        disabled: !nextAtivo,
+        displayName: nextNome || undefined,
+      });
+      await getAuth().setCustomUserClaims(targetUid, { role: nextRole, ativo: nextAtivo });
+
+      if (!nextAtivo || nextRole !== existing.role) {
+        await getAuth().revokeRefreshTokens(targetUid);
+      }
+
+      const nowIso = new Date().toISOString();
+      const payload = {
+        uid: targetUid,
+        email: (authUser.email || existing.email || '').toLowerCase(),
+        nome: nextNome,
+        role: nextRole,
+        ativo: nextAtivo,
+        status: nextAtivo ? 'ativo' : 'inativo',
+        createdAt: existing.createdAt || authUser.metadata.creationTime || nowIso,
+        updatedAt: nowIso,
+        createdBy: existing.createdBy || actor.email || actor.uid,
+        updatedBy: actor.email || actor.uid,
+      };
+      await docRef.set(payload, { merge: true });
+
+      return res.json({
+        user: {
+          ...payload,
+          disabledInAuth: !nextAtivo,
+          emailVerified: Boolean(authUser.emailVerified),
+          lastSignInTime: authUser.metadata.lastSignInTime || null,
+        },
+      });
+    } catch (error: any) {
+      if (error?.code === 'auth/user-not-found') {
+        return res.status(404).json({ error: 'Usuário não encontrado.' });
+      }
+      console.error('Erro ao atualizar usuário:', error);
+      const mapped = mapAdminSdkError(error, 'Falha ao atualizar usuário.');
+      return res.status(mapped.status).json({ error: mapped.error });
+    }
+  });
+
+  app.post('/api/admin/users/:uid/reset-password', requireAdmin, async (req, res) => {
+    try {
+      const targetUid = String(req.params.uid || '').trim();
+      if (!targetUid || !/^[a-zA-Z0-9_-]{1,128}$/.test(targetUid)) {
+        return res.status(400).json({ error: 'UID de usuário inválido.' });
+      }
+      const authUser = await getAuth().getUser(targetUid);
+      const email = (authUser.email || '').trim().toLowerCase();
+      if (!email) {
+        return res.status(400).json({ error: 'Este usuário não possui e-mail cadastrado.' });
+      }
+
+      const resetLink = await getAuth().generatePasswordResetLink(email);
+      let emailSent = false;
+
+      if (isSmtpConfigured()) {
+        try {
+          await transporter.sendMail({
+            from: `"Sistema Morada Urbana" <${process.env.SMTP_USER}>`,
+            to: email,
+            subject: 'Redefinição de senha — Morada Urbana',
+            text: `Olá${authUser.displayName ? `, ${authUser.displayName}` : ''},\n\nUm administrador solicitou a redefinição da sua senha de acesso ao sistema Morada Urbana.\n\nAcesse o link abaixo para definir uma nova senha:\n${resetLink}\n\nSe você não esperava este e-mail, contate o administrador.`,
+          });
+          emailSent = true;
+        } catch (mailErr) {
+          console.error('Aviso ao enviar link de redefinição por SMTP:', mailErr);
+        }
+      }
+
+      return res.json({ success: true, email, emailSent, resetLink });
+    } catch (error: any) {
+      if (error?.code === 'auth/user-not-found') {
+        return res.status(404).json({ error: 'Usuário não encontrado.' });
+      }
+      console.error('Erro ao gerar redefinição de senha:', error);
+      const mapped = mapAdminSdkError(error, 'Falha ao gerar link de redefinição de senha.');
+      return res.status(mapped.status).json({ error: mapped.error });
     }
   });
 
   // =========================================================================
   // Agendador Diário no Backend, Web Push e Notificações na Plataforma
   // =========================================================================
-  app.get('/api/scheduler/status', requireFirebaseAuth, (req, res) => {
+  app.get('/api/scheduler/status', requireOperadorOrAdmin, (_req, res) => {
     res.json(schedulerService.getStatus());
   });
 
-  app.post('/api/scheduler/sync', requireFirebaseAuth, (req, res) => {
+  app.post('/api/scheduler/sync', requireOperadorOrAdmin, (req, res) => {
     try {
-      const userEmail = String((req as any).user?.email || 'operador');
+      const access = (req as any).access as RequestAccessInfo;
+      const userEmail = access.email || 'operador';
       const { contratos, imoveis, paidBillKeys, adminConfig } = req.body || {};
       const status = schedulerService.syncSnapshot({
         userEmail,
@@ -833,7 +1268,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/scheduler/config', requireFirebaseAuth, (req, res) => {
+  app.post('/api/scheduler/config', requireAdmin, (req, res) => {
     try {
       schedulerService.applyConfigUpdate(req.body || {});
       return res.json(schedulerService.getStatus());
@@ -842,7 +1277,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/scheduler/run-now', requireFirebaseAuth, async (req, res) => {
+  app.post('/api/scheduler/run-now', requireOperadorOrAdmin, async (req, res) => {
     try {
       const force = Boolean(req.body?.force);
       const log = await schedulerService.runVerification('manual', force);
@@ -852,13 +1287,14 @@ async function startServer() {
     }
   });
 
-  app.get('/api/push/vapid-public-key', requireFirebaseAuth, (req, res) => {
+  app.get('/api/push/vapid-public-key', requireOperadorOrAdmin, (_req, res) => {
     res.json({ publicKey: schedulerService.getVapidPublicKey() });
   });
 
-  app.post('/api/push/subscribe', requireFirebaseAuth, (req, res) => {
+  app.post('/api/push/subscribe', requireOperadorOrAdmin, (req, res) => {
     try {
-      const userEmail = String((req as any).user?.email || 'operador');
+      const access = (req as any).access as RequestAccessInfo;
+      const userEmail = access.email || 'operador';
       const result = schedulerService.subscribePush(req.body?.subscription || req.body, userEmail);
       return res.json({ success: true, ...result });
     } catch (error: any) {
@@ -866,10 +1302,15 @@ async function startServer() {
     }
   });
 
-  app.post('/api/push/unsubscribe', requireFirebaseAuth, (req, res) => {
+  app.post('/api/push/unsubscribe', requireOperadorOrAdmin, (req, res) => {
     try {
+      const access = (req as any).access as RequestAccessInfo;
       const endpoint = String(req.body?.endpoint || '');
-      const result = schedulerService.unsubscribePush(endpoint);
+      const result = schedulerService.unsubscribePush(
+        endpoint,
+        access.email,
+        access.role === 'admin'
+      );
       return res.json({ success: true, ...result });
     } catch (error: any) {
       return res.status(400).json({ error: error?.message || 'Falha ao cancelar assinatura push.' });
@@ -877,20 +1318,21 @@ async function startServer() {
   });
 
   app.get('/api/notifications', requireFirebaseAuth, (req, res) => {
-    const userEmail = String((req as any).user?.email || 'operador');
-    res.json({ notifications: schedulerService.getNotifications(userEmail) });
+    const access = (req as any).access as RequestAccessInfo;
+    res.json({ notifications: schedulerService.getNotifications(access.email) });
   });
 
   app.get('/api/notifications/stream', requireFirebaseAuth, (req, res) => {
-    const userEmail = String((req as any).user?.email || 'operador');
+    const access = (req as any).access as RequestAccessInfo;
     res.setHeader('Content-Type', 'text/event-stream');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
 
     res.write(`event: connected\ndata: ${JSON.stringify({ ok: true })}\n\n`);
 
-    const unregister = schedulerService.registerSseClient(userEmail, (chunk) => {
+    const unregister = schedulerService.registerSseClient(access.email, (chunk) => {
       res.write(chunk);
     });
 
@@ -910,15 +1352,20 @@ async function startServer() {
   });
 
   app.post('/api/notifications/:id/read', requireFirebaseAuth, (req, res) => {
-    const userEmail = String((req as any).user?.email || 'operador');
-    schedulerService.markNotificationRead(req.params.id, userEmail);
+    const access = (req as any).access as RequestAccessInfo;
+    schedulerService.markNotificationRead(req.params.id, access.email);
     res.json({ success: true });
   });
 
   app.post('/api/notifications/read-all', requireFirebaseAuth, (req, res) => {
-    const userEmail = String((req as any).user?.email || 'operador');
-    schedulerService.markAllNotificationsRead(userEmail);
+    const access = (req as any).access as RequestAccessInfo;
+    schedulerService.markAllNotificationsRead(access.email);
     res.json({ success: true });
+  });
+
+  // 404 JSON para qualquer rota /api/* inexistente (evita cair no fallback SPA)
+  app.use('/api', (_req, res) => {
+    return res.status(404).json({ error: 'Rota de API não encontrada.' });
   });
 
   const httpServer = http.createServer(app);

@@ -441,6 +441,21 @@ export function resolverCodigoMunicipioTom(params: {
 const padRightAscii = (val: string, len: number): string =>
   normalizeAsciiUpper(val).slice(0, len).padEnd(len, ' ');
 
+const compactarCodigoDec6 = (val: string): string => {
+  const alnum = normalizeAsciiUpper(val).replace(/[^A-Z0-9]/g, '');
+  if (!alnum) return '';
+  if (alnum.length <= 6) return alnum;
+  const matchPrefixDigits = alnum.match(/^([A-Z]+)(\d+)$/);
+  if (matchPrefixDigits) {
+    const [, prefix, digits] = matchPrefixDigits;
+    if (digits.length < 6) {
+      return `${prefix.slice(0, 6 - digits.length)}${digits}`;
+    }
+    return digits.slice(-6);
+  }
+  return alnum.slice(0, 6);
+};
+
 const padLeftZero = (val: number | string, len: number): string =>
   onlyDigits(String(val)).slice(-len).padStart(len, '0');
 
@@ -700,7 +715,9 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
 
   // 3. Avaliar R02 — Contratos Administrados (usando exclusivamente matriz mesesDetalhados[1..12])
   interface R02LinhaPronta {
+    idRef: string;
     contratoCodigo: string;
+    codigoDec?: string;
     locadorDoc: string;
     locadorNome: string;
     locatarioDoc: string;
@@ -931,6 +948,7 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
 
     if (estado === 'VALIDADO') {
       linhasR02Prontas.push({
+        idRef: item.contratoId,
         contratoCodigo: item.contratoCodigo,
         locadorDoc: docLocador.digits,
         locadorNome: item.proprietarioNome,
@@ -950,7 +968,9 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
   // 4. Avaliar Transações de Intermediação (R04 Vendas & R02 Locação sem Adm)
   // Nunca excluir silenciosamente: toda transação recebe estado explícito
   interface R04LinhaPronta {
+    idRef: string;
     codigoOperacao: string;
+    codigoDec?: string;
     compradorDoc: string;
     compradorNome: string;
     vendedorDoc: string;
@@ -1224,6 +1244,7 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
 
       if (estado === 'VALIDADO') {
         linhasR04Prontas.push({
+          idRef,
           codigoOperacao: codigoLabel,
           compradorDoc: docCli.digits,
           compradorNome: cliNome,
@@ -1313,6 +1334,7 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
       }
 
       linhasR02Prontas.push({
+        idRef,
         contratoCodigo: codigoLabel,
         locadorDoc: docProp.digits,
         locadorNome: propNome,
@@ -1328,6 +1350,51 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
       });
     }
   });
+
+  // 4b. Normalização de 6 caracteres e bloqueio explícito contra colisão no .DEC
+  const registrarCodigosSemColisao = (
+    linhas: Array<{ idRef: string; codigoDec?: string }>,
+    getCodigoOriginal: (l: any) => string,
+    entidade: 'R02' | 'R04',
+    errorCode: 'R02_CODIGO_DEC_COLISAO' | 'R04_CODIGO_DEC_COLISAO'
+  ) => {
+    const mapa = new Map<string, Map<string, string>>();
+    for (const linha of linhas) {
+      const original = getCodigoOriginal(linha);
+      const compact = compactarCodigoDec6(original);
+      linha.codigoDec = compact;
+      if (!compact) continue;
+      if (!mapa.has(compact)) mapa.set(compact, new Map());
+      mapa.get(compact)!.set(linha.idRef, original);
+    }
+
+    mapa.forEach((refs, compactCode) => {
+      if (refs.size > 1) {
+        const originais = Array.from(new Set(refs.values())).join(', ');
+        bloqueios.push({
+          severidade: 'BLOQUEANTE',
+          codigo: errorCode,
+          justificavel: false,
+          entidade,
+          referencia: compactCode,
+          mensagem: `Colisão de código no .DEC (${compactCode}) entre registros distintos (${originais}). Ajuste os códigos para manter identificação única em 6 caracteres.`,
+        });
+      }
+    });
+  };
+
+  registrarCodigosSemColisao(
+    linhasR02Prontas,
+    (l: R02LinhaPronta) => l.contratoCodigo,
+    'R02',
+    'R02_CODIGO_DEC_COLISAO'
+  );
+  registrarCodigosSemColisao(
+    linhasR04Prontas,
+    (l: R04LinhaPronta) => l.codigoOperacao,
+    'R04',
+    'R04_CODIGO_DEC_COLISAO'
+  );
 
   // 5. Status consolidado do lote (gate)
   const status: DimobExportBundle['status'] =
@@ -1394,7 +1461,7 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
         padRightAscii(r02Item.locadorNome, 60),
         padRightAscii(r02Item.locatarioDoc, 14),
         padRightAscii(r02Item.locatarioNome, 60),
-        padRightAscii(r02Item.contratoCodigo, 6),
+        padRightAscii(r02Item.codigoDec || compactarCodigoDec6(r02Item.contratoCodigo), 6),
         formatDateDdMmYyyy(r02Item.dataContrato),
         ...blocosMensais,
         r02Item.tipoImovel,
@@ -1417,7 +1484,7 @@ export function gerarLoteExportacaoDimob(input: DimobExportInput): DimobExportBu
         padRightAscii(r04Item.compradorNome, 60),
         padRightAscii(r04Item.vendedorDoc, 14),
         padRightAscii(r04Item.vendedorNome, 60),
-        padRightAscii(r04Item.codigoOperacao, 6),
+        padRightAscii(r04Item.codigoDec || compactarCodigoDec6(r04Item.codigoOperacao), 6),
         formatDateDdMmYyyy(r04Item.dataOperacao),
         r04Item.tipoOperacao,
         formatCentsFixed(r04Item.valorOperacao, 14),

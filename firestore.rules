@@ -1,7 +1,12 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    
+
+    // Global safety net: deny everything not explicitly matched below
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
     // ===============================================================
     // Helper Functions
     // ===============================================================
@@ -9,119 +14,200 @@ service cloud.firestore {
       return request.auth != null;
     }
 
+    function isValidId(id) {
+      return id is string && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isBootstrapAdmin() {
+      return isAuthenticated() &&
+        request.auth.token.email == "jeferson.bernardes2024@gmail.com" &&
+        request.auth.token.email_verified == true;
+    }
+
+    function userDocPath() {
+      return /databases/$(database)/documents/usuarios/$(request.auth.uid);
+    }
+
+    function hasUserDoc() {
+      return isAuthenticated() && exists(userDocPath());
+    }
+
+    function userData() {
+      return get(userDocPath()).data;
+    }
+
+    function isUserDataActive(data) {
+      return (!('ativo' in data) || data.ativo == true) &&
+        (!('status' in data) || data.status == 'ativo');
+    }
+
     function isAdmin() {
       return isAuthenticated() && (
-        request.auth.token.email == "jeferson.bernardes2024@gmail.com" ||
-        (exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.role == 'admin')
+        isBootstrapAdmin() ||
+        (hasUserDoc() && isUserDataActive(userData()) && userData().role == 'admin')
       );
     }
 
     function isOperadorOrAdmin() {
       return isAuthenticated() && (
         isAdmin() ||
-        (exists(/databases/$(database)/documents/usuarios/$(request.auth.uid)) &&
-         get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data.role in ['admin', 'operador'])
+        (hasUserDoc() && isUserDataActive(userData()) && userData().role in ['admin', 'operador'])
       );
+    }
+
+    function canReadOperational() {
+      return isAuthenticated() && (
+        isAdmin() ||
+        (hasUserDoc() && isUserDataActive(userData()) && userData().role in ['admin', 'operador', 'leitor'])
+      );
+    }
+
+    function isValidUsuarioData(data) {
+      return data.keys().hasAll(['email', 'role']) &&
+        data.keys().hasOnly([
+          'uid',
+          'email',
+          'nome',
+          'role',
+          'ativo',
+          'status',
+          'createdAt',
+          'updatedAt',
+          'createdBy',
+          'updatedBy'
+        ]) &&
+        data.email is string && data.email.size() > 3 && data.email.size() <= 254 &&
+        data.role in ['admin', 'operador', 'leitor', 'pendente'] &&
+        (!('uid' in data) || (data.uid is string && data.uid.size() <= 128)) &&
+        (!('nome' in data) || (data.nome is string && data.nome.size() <= 160)) &&
+        (!('ativo' in data) || data.ativo is bool) &&
+        (!('status' in data) || data.status in ['ativo', 'inativo', 'pendente']) &&
+        (!('createdAt' in data) || (data.createdAt is string && data.createdAt.size() <= 64)) &&
+        (!('updatedAt' in data) || (data.updatedAt is string && data.updatedAt.size() <= 64)) &&
+        (!('createdBy' in data) || (data.createdBy is string && data.createdBy.size() <= 254)) &&
+        (!('updatedBy' in data) || (data.updatedBy is string && data.updatedBy.size() <= 254));
+    }
+
+    function isSafeSelfUsuarioUpdate() {
+      return isAuthenticated() &&
+        hasUserDoc() &&
+        isUserDataActive(resource.data) &&
+        !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+          'role',
+          'ativo',
+          'status',
+          'email',
+          'uid',
+          'createdAt',
+          'createdBy'
+        ]) &&
+        request.resource.data.diff(resource.data).affectedKeys().hasOnly(['nome', 'updatedAt']) &&
+        isValidUsuarioData(request.resource.data);
     }
 
     // ===============================================================
     // Rules
     // ===============================================================
 
-    // Usuarios
+    // Usuarios (PII isolada; apenas admin cria/altera role, ativo ou status)
     match /usuarios/{userId} {
-      allow read: if isAuthenticated();
-      allow write: if isAuthenticated() && request.auth.uid == userId;
-      allow create, update, delete: if isAdmin();
+      allow get: if isAuthenticated() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isAdmin() && isValidId(userId) && isValidUsuarioData(request.resource.data);
+      allow update: if isValidId(userId) && (
+        (isAdmin() && isValidUsuarioData(request.resource.data)) ||
+        (request.auth.uid == userId && isSafeSelfUsuarioUpdate())
+      );
+      allow delete: if isAdmin() && isValidId(userId);
     }
 
     // Proprietarios
     match /proprietarios/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Inquilinos
     match /inquilinos/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Imoveis
     match /imoveis/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Contratos
     match /contratos/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Cobrancas
     match /cobrancas/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Repasses
     match /repasses/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Despesas Avulsas
     match /despesas_avulsas/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Prestadores
     match /prestadores/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Chamados de Manutenção
     match /chamados_manutencao/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Ordens de Serviço
     match /ordens_servico/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Fechamentos Mensais (Rotina Financeira)
     match /fechamentos_mensais/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Orçamentos de Manutenção
     match /orcamentos_manutencao/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
-    
+
     // Notificações Enviadas (Log do sistema)
     match /notificacoes_enviadas/{docId} {
-      allow read, write: if isAuthenticated();
+      allow read: if canReadOperational();
+      allow write: if isOperadorOrAdmin();
     }
 
-    // Configurações do Sistema (Alertas do Administrador)
+    // Configurações do Sistema (Alertas do Administrador e DIMOB)
     match /configuracoes_sistema/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
 
     // Transações de Intermediação (Vendas e Locações sem Administração)
     match /transacoes_intermediacao/{docId} {
-      allow read: if isAuthenticated();
+      allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
   }

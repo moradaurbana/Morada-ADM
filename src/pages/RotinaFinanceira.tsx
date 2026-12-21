@@ -30,10 +30,12 @@ import {
   Search,
   User,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import type { Cobranca, Repasse } from './Financeiro';
+import { PageHeader, EmptyState, useDebouncedValue } from '../components/ui';
 
 interface PassoDef {
   id: string;
@@ -184,6 +186,7 @@ export default function RotinaFinanceira() {
   const [anoGeracao, setAnoGeracao] = useState(currentDate.getFullYear());
 
   const [searchTerm, setSearchTerm] = useState('');
+  const debouncedSearch = useDebouncedValue(searchTerm, 200);
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('todos');
 
   const [logScope, setLogScope] = useState<LogScope>('competencia');
@@ -472,11 +475,11 @@ export default function RotinaFinanceira() {
       if (statusFilter === 'concluidos' && progress !== 100) return false;
       if (statusFilter === 'pendentes' && progress === 100) return false;
 
-      if (!searchTerm.trim()) return true;
+      if (!debouncedSearch.trim()) return true;
       const searchStr = `${c.codigo || ''} ${imovel?.endereco || ''} ${imovel?.condominio || ''} ${inquilino?.nome || ''} ${proprietario?.nome || ''}`.toLowerCase();
-      return searchStr.includes(searchTerm.toLowerCase());
+      return searchStr.includes(debouncedSearch.toLowerCase());
     });
-  }, [contratos, imoveis, inquilinos, proprietarios, fechamentos, searchTerm, statusFilter]);
+  }, [contratos, imoveis, inquilinos, proprietarios, fechamentos, debouncedSearch, statusFilter]);
 
   const getFinanceiroStatusLabel = (cob?: Cobranca, rep?: Repasse) => {
     const cobStatus = !cob
@@ -570,39 +573,38 @@ export default function RotinaFinanceira() {
 
   return (
     <div className="space-y-6 flex-1 flex flex-col">
-      {/* Cabeçalho da página */}
-      <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 shrink-0">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732] tracking-tight">Rotina Financeira</h1>
-          <p className="text-sm text-gray-500">
-            Acompanhamento automático de status das etapas mensais por contrato
-          </p>
-        </div>
+      <PageHeader
+        title="Rotina Financeira"
+        subtitle="Acompanhamento automático de status das etapas mensais por contrato"
+        count={summaryStats.total}
+        countLabel="contratos"
+        className="shrink-0"
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={() => logSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
+              className="h-9 inline-flex items-center gap-2 px-3.5 text-xs font-semibold bg-white border border-gray-200 text-[#1E2732] hover:bg-gray-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
+            >
+              <History size={14} className="text-[#F47B20]" />
+              <span>Log WhatsApp</span>
+              <span className="font-mono text-[11px] text-gray-500 tabular-nums">
+                {logsCompetenciaCount}
+              </span>
+            </button>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={() => logSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' })}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-white border border-gray-200 text-[#1E2732] hover:bg-gray-50 rounded-lg transition-colors whitespace-nowrap shrink-0"
-          >
-            <History size={14} className="text-[#F47B20]" />
-            <span>Log WhatsApp</span>
-            <span className="font-mono text-[11px] bg-gray-100 text-[#1E2732] px-1.5 py-0.5 rounded tabular-nums">
-              {logsCompetenciaCount}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleManualRefresh}
-            disabled={loading || syncing}
-            className="inline-flex items-center gap-2 px-3.5 py-2 text-xs font-semibold bg-white border border-gray-200 text-[#1E2732] hover:bg-gray-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
-          >
-            <RefreshCw size={14} className={syncing || loading ? 'animate-spin' : ''} />
-            Atualizar com Financeiro
-          </button>
-        </div>
-      </div>
+            <button
+              type="button"
+              onClick={handleManualRefresh}
+              disabled={loading || syncing}
+              className="h-9 inline-flex items-center gap-2 px-3.5 text-xs font-semibold bg-white border border-gray-200 text-[#1E2732] hover:bg-gray-50 rounded-lg transition-colors disabled:opacity-50 whitespace-nowrap shrink-0"
+            >
+              <RefreshCw size={14} className={syncing || loading ? 'animate-spin' : ''} />
+              Atualizar com Financeiro
+            </button>
+          </>
+        }
+      />
 
       {/* Resumo da Competência */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 shrink-0">
@@ -725,7 +727,7 @@ export default function RotinaFinanceira() {
 
           <div className="relative w-full sm:w-80">
             <Search
-              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+              className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 pointer-events-none"
               size={16}
             />
             <input
@@ -733,8 +735,18 @@ export default function RotinaFinanceira() {
               placeholder="Buscar contrato, imóvel, inquilino..."
               value={searchTerm}
               onChange={e => setSearchTerm(e.target.value)}
-              className="w-full pl-9 pr-3 py-2 text-sm border border-gray-200 rounded-lg focus:ring-2 focus:ring-[#F47B20] focus:border-transparent outline-none"
+              className="w-full h-9 pl-9 pr-8 text-sm bg-gray-50 border border-gray-200 rounded-lg focus:bg-white focus:border-[#F47B20] focus:ring-2 focus:ring-[#F47B20]/15 outline-none transition-colors"
             />
+            {searchTerm && (
+              <button
+                type="button"
+                onClick={() => setSearchTerm('')}
+                aria-label="Limpar busca"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-gray-400 hover:text-gray-700 rounded"
+              >
+                <X size={14} />
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -760,16 +772,20 @@ export default function RotinaFinanceira() {
           ))}
         </div>
       ) : filteredContratos.length === 0 ? (
-        <div className="bg-white border border-gray-200 rounded-xl p-10 text-center space-y-2">
-          <CheckCircle2 size={32} className="mx-auto text-gray-300" />
-          <p className="text-sm font-semibold text-[#1E2732]">
-            Nenhum contrato encontrado para os filtros atuais
-          </p>
-          <p className="text-xs text-gray-500">
-            Ajuste a busca ou altere o filtro de status para visualizar os contratos ativos de{' '}
-            {mesGeracao}/{anoGeracao}.
-          </p>
-        </div>
+        <EmptyState
+          icon={<CheckCircle2 size={20} />}
+          title="Nenhum contrato encontrado para os filtros atuais"
+          description={`Ajuste a busca ou altere o filtro de status para visualizar os contratos ativos de ${mesGeracao}/${anoGeracao}.`}
+          actionLabel={searchTerm || statusFilter !== 'todos' ? 'Limpar filtros' : undefined}
+          onAction={
+            searchTerm || statusFilter !== 'todos'
+              ? () => {
+                  setSearchTerm('');
+                  setStatusFilter('todos');
+                }
+              : undefined
+          }
+        />
       ) : (
         <div className="space-y-4 pb-4">
           {filteredContratos.map(contrato => {

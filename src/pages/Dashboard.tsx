@@ -36,18 +36,21 @@ import {
 } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { useNavigate } from 'react-router-dom';
-import { 
-  BarChart, 
-  Bar, 
+import {
+  BarChart,
+  Bar,
   Cell,
-  XAxis, 
-  YAxis, 
-  CartesianGrid, 
-  Tooltip, 
+  LabelList,
+  ReferenceLine,
+  XAxis,
+  YAxis,
+  CartesianGrid,
+  Tooltip,
   Legend,
-  ResponsiveContainer 
+  ResponsiveContainer,
 } from 'recharts';
 import { cn } from '../lib/utils';
+import { PageHeader, ErrorState } from '../components/ui';
 
 interface ExpiringContractItem {
   id: string;
@@ -76,6 +79,7 @@ interface ProjecaoLocacoesPoint {
 
 export default function Dashboard() {
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [selectedYear, setSelectedYear] = useState(new Date().getFullYear());
   const [selectedMonth, setSelectedMonth] = useState<string>('all');
   const [metrics, setMetrics] = useState({
@@ -125,6 +129,7 @@ export default function Dashboard() {
   const fetchDashboardData = async () => {
     try {
       setLoading(true);
+      setLoadError(null);
       const yearStr = selectedYear.toString();
       const hoje = new Date();
 
@@ -418,6 +423,7 @@ export default function Dashboard() {
         contasImovel: contasImovel.filter(c => !c.pago).length,
       });
     } catch (error) {
+      setLoadError('Ocorreu um erro ao carregar os indicadores do dashboard. Verifique sua conexão e tente novamente.');
       handleFirestoreError(error, OperationType.GET, 'dashboard_metrics');
     } finally {
       setLoading(false);
@@ -436,85 +442,114 @@ export default function Dashboard() {
           return name.charAt(0).toUpperCase() + name.slice(1);
         })();
 
+  const formatCompactBRL = (value: number) => {
+    const abs = Math.abs(value);
+    if (abs >= 1000000) return `R$ ${(value / 1000000).toFixed(1).replace('.', ',')}M`;
+    if (abs >= 1000) return `R$ ${(value / 1000).toFixed(value % 1000 === 0 ? 0 : 1).replace('.', ',')}k`;
+    return `R$ ${Math.round(value)}`;
+  };
+
   if (loading) {
-    return <div className="flex items-center justify-center h-full">Carregando dashboard...</div>;
+    return (
+      <div className="space-y-6 animate-pulse">
+        <div className="flex justify-between items-end">
+          <div className="space-y-2">
+            <div className="h-7 w-56 bg-gray-200 rounded-lg" />
+            <div className="h-4 w-40 bg-gray-100 rounded" />
+          </div>
+          <div className="flex gap-2">
+            <div className="h-9 w-32 bg-gray-200 rounded-lg" />
+            <div className="h-9 w-24 bg-gray-200 rounded-lg" />
+          </div>
+        </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
+          {Array.from({ length: 5 }).map((_, i) => (
+            <div key={i} className="bg-white border border-gray-200 rounded-xl p-5 space-y-4">
+              <div className="h-4 w-28 bg-gray-100 rounded" />
+              <div className="h-7 w-32 bg-gray-200 rounded" />
+            </div>
+          ))}
+        </div>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div className="bg-white border border-gray-200 rounded-xl h-80" />
+          <div className="bg-white border border-gray-200 rounded-xl h-80" />
+        </div>
+      </div>
+    );
   }
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between items-center">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732]">Dashboard Gerencial</h1>
-          <p className="text-gray-500">Visão geral do ano de {selectedYear}</p>
-        </div>
-        <div className="flex gap-2">
-          <select 
-            value={selectedMonth}
-            onChange={(e) => setSelectedMonth(e.target.value)}
-            className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-          >
-            <option value="all">Ano Inteiro</option>
-            {Array.from({ length: 12 }).map((_, i) => {
-              const month = (i + 1).toString().padStart(2, '0');
-              const monthName = format(new Date(2000, i), 'MMMM', { locale: ptBR });
-              return <option key={month} value={month}>{monthName.charAt(0).toUpperCase() + monthName.slice(1)}</option>;
-            })}
-          </select>
-          <select 
-            value={selectedYear}
-            onChange={(e) => setSelectedYear(Number(e.target.value))}
-            className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-          >
-            {Array.from({ length: 5 }).map((_, i) => {
-              const year = new Date().getFullYear() - i;
-              return <option key={year} value={year}>{year}</option>;
-            })}
-          </select>
-        </div>
-      </div>
+      <PageHeader
+        title="Dashboard Gerencial"
+        subtitle={`Visão geral do período ${selectedMonthLabel}`}
+        actions={
+          <div className="flex items-center gap-2">
+            <select
+              value={selectedMonth}
+              onChange={(e) => setSelectedMonth(e.target.value)}
+              aria-label="Selecionar mês"
+              className="h-9 px-3 text-sm bg-white border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:border-[#F47B20] focus:ring-2 focus:ring-[#F47B20]/15 cursor-pointer"
+            >
+              <option value="all">Ano Inteiro</option>
+              {Array.from({ length: 12 }).map((_, i) => {
+                const month = (i + 1).toString().padStart(2, '0');
+                const monthName = format(new Date(2000, i), 'MMMM', { locale: ptBR });
+                return <option key={month} value={month}>{monthName.charAt(0).toUpperCase() + monthName.slice(1)}</option>;
+              })}
+            </select>
+            <select
+              value={selectedYear}
+              onChange={(e) => setSelectedYear(Number(e.target.value))}
+              aria-label="Selecionar ano"
+              className="h-9 px-3 text-sm bg-white border border-gray-200 rounded-lg text-[#1E2732] tabular-nums outline-none focus:border-[#F47B20] focus:ring-2 focus:ring-[#F47B20]/15 cursor-pointer"
+            >
+              {Array.from({ length: 5 }).map((_, i) => {
+                const year = new Date().getFullYear() - i;
+                return <option key={year} value={year}>{year}</option>;
+              })}
+            </select>
+          </div>
+        }
+      />
+
+      {loadError && <ErrorState message={loadError} onRetry={fetchDashboardData} />}
 
       {(alertSummary.reajustes > 0 ||
         alertSummary.vencimentos > 0 ||
         alertSummary.prestacoesPrep > 0 ||
         alertSummary.contasImovel > 0) && (
-        <div
+        <button
+          type="button"
           onClick={() => navigate('/alertas')}
-          className="bg-white border-l-4 border-orange-500 p-4 rounded-xl shadow-sm flex flex-col sm:flex-row sm:items-center justify-between gap-3 cursor-pointer hover:bg-orange-50/30 transition-colors group"
+          className="w-full text-left bg-amber-50/60 border border-amber-200 p-4 rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3 hover:bg-amber-50 transition-colors group"
         >
-          <div className="flex items-center gap-4">
-            <div className="p-3 bg-orange-100 text-orange-600 rounded-full animate-pulse shrink-0">
-              <Bell size={24} />
+          <div className="flex items-start sm:items-center gap-3.5 min-w-0">
+            <div className="p-2.5 bg-amber-100 text-amber-800 rounded-lg shrink-0">
+              <Bell size={18} />
             </div>
-            <div>
-              <h3 className="font-bold text-[#1E2732]">Alertas Operacionais e Contratuais</h3>
-              <p className="text-sm text-gray-600">
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-[#1E2732]">Alertas operacionais e contratuais</h3>
+              <p className="text-xs sm:text-sm text-gray-700 mt-0.5 leading-relaxed">
                 {[
                   alertSummary.prestacoesPrep > 0 && (
-                    <span key="prep">
-                      <span className="font-bold text-blue-700">
-                        {alertSummary.prestacoesPrep} prestação(ões) a preparar
-                      </span>
+                    <span key="prep" className="font-semibold text-blue-800 tabular-nums">
+                      {alertSummary.prestacoesPrep} prestação(ões) a preparar
                     </span>
                   ),
                   alertSummary.contasImovel > 0 && (
-                    <span key="contas">
-                      <span className="font-bold text-amber-700">
-                        {alertSummary.contasImovel} boleto(s) de Condomínio/IPTU
-                      </span>
+                    <span key="contas" className="font-semibold text-amber-800 tabular-nums">
+                      {alertSummary.contasImovel} boleto(s) de Condomínio/IPTU
                     </span>
                   ),
                   alertSummary.reajustes > 0 && (
-                    <span key="reaj">
-                      <span className="font-bold text-orange-600">
-                        {alertSummary.reajustes} reajuste(s)
-                      </span>
+                    <span key="reaj" className="font-semibold text-orange-700 tabular-nums">
+                      {alertSummary.reajustes} reajuste(s)
                     </span>
                   ),
                   alertSummary.vencimentos > 0 && (
-                    <span key="venc">
-                      <span className="font-bold text-red-600">
-                        {alertSummary.vencimentos} vencimento(s) de contrato
-                      </span>
+                    <span key="venc" className="font-semibold text-red-700 tabular-nums">
+                      {alertSummary.vencimentos} vencimento(s) de contrato
                     </span>
                   ),
                 ]
@@ -525,52 +560,52 @@ export default function Dashboard() {
                       {node}
                     </React.Fragment>
                   ))}{' '}
-                necessitando tratativa.
+                aguardando tratativa.
               </p>
             </div>
           </div>
-          <div className="flex items-center gap-2 text-[#F47B20] font-bold text-sm shrink-0">
+          <div className="flex items-center gap-1.5 text-[#F47B20] font-semibold text-xs whitespace-nowrap shrink-0">
             Ver detalhes
-            <ArrowRight size={18} className="group-hover:translate-x-1 transition-transform" />
+            <ArrowRight size={15} className="group-hover:translate-x-0.5 transition-transform" />
           </div>
-        </div>
+        </button>
       )}
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-5 gap-4">
-        <MetricCard 
-          title={selectedMonth === 'all' ? "Recebido no Ano" : "Recebido no Mês"} 
-          value={formatCurrency(metrics.recebidoPeriodo)} 
-          icon={TrendingUp} 
-          color="text-green-600" 
-          bgColor="bg-green-100"
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+        <MetricCard
+          title={selectedMonth === 'all' ? 'Recebido no Ano' : 'Recebido no Mês'}
+          value={formatCurrency(metrics.recebidoPeriodo)}
+          icon={TrendingUp}
+          color="text-emerald-700"
+          bgColor="bg-emerald-50"
         />
-        <MetricCard 
-          title={selectedMonth === 'all' ? "Repassado no Ano" : "Repassado no Mês"} 
-          value={formatCurrency(metrics.repassadoPeriodo)} 
-          icon={TrendingDown} 
-          color="text-blue-600" 
-          bgColor="bg-blue-100"
+        <MetricCard
+          title={selectedMonth === 'all' ? 'Repassado no Ano' : 'Repassado no Mês'}
+          value={formatCurrency(metrics.repassadoPeriodo)}
+          icon={TrendingDown}
+          color="text-blue-700"
+          bgColor="bg-blue-50"
         />
-        <MetricCard 
-          title="Inadimplência" 
-          value={formatCurrency(metrics.inadimplencia)} 
-          icon={AlertCircle} 
-          color="text-red-600" 
-          bgColor="bg-red-100"
+        <MetricCard
+          title="Inadimplência"
+          value={formatCurrency(metrics.inadimplencia)}
+          icon={AlertCircle}
+          color="text-red-700"
+          bgColor="bg-red-50"
         />
-        <MetricCard 
-          title="Taxa de Administração" 
-          value={formatCurrency(metrics.receitaImobiliaria)} 
-          icon={DollarSign} 
-          color="text-[#F47B20]" 
-          bgColor="bg-orange-100"
+        <MetricCard
+          title="Taxa de Administração"
+          value={formatCurrency(metrics.receitaImobiliaria)}
+          icon={DollarSign}
+          color="text-[#C25A10]"
+          bgColor="bg-orange-50"
         />
-        <MetricCard 
-          title="Contratos Ativos" 
-          value={metrics.contratosAtivos.toString()} 
-          icon={FileText} 
-          color="text-gray-700" 
-          bgColor="bg-gray-200"
+        <MetricCard
+          title="Contratos Ativos"
+          value={metrics.contratosAtivos.toString()}
+          icon={FileText}
+          color="text-[#1E2732]"
+          bgColor="bg-gray-100"
         />
       </div>
 
@@ -703,7 +738,7 @@ export default function Dashboard() {
         {/* 2 Gráficos de Barras */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div className="border border-gray-200 rounded-xl p-5">
-            <div className="flex items-baseline justify-between gap-2 mb-4">
+            <div className="flex flex-col gap-2 mb-4">
               <div>
                 <h3 className="text-sm font-bold text-[#1E2732]">
                   Taxa de Inadimplência Mensal ({selectedYear})
@@ -712,53 +747,108 @@ export default function Dashboard() {
                   Percentual do faturamento em atraso por mês (%)
                 </p>
               </div>
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px] text-gray-600">
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#16A34A]" aria-hidden="true" />
+                  Em dia (0%)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#D97706]" aria-hidden="true" />
+                  Atenção (0,1%–5%)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#DC2626]" aria-hidden="true" />
+                  Crítico (&gt;5%)
+                </span>
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-[#E2E8F0]" aria-hidden="true" />
+                  Sem faturamento
+                </span>
+              </div>
             </div>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height={288}>
-                <BarChart data={inadimplenciaMensalData} margin={{ top: 8, right: 16, left: 0, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 12 }} />
+                <BarChart data={inadimplenciaMensalData} margin={{ top: 20, right: 16, left: -4, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#cbd5e1" />
+                  <XAxis dataKey="name" axisLine={{ stroke: '#cbd5e1' }} tickLine={false} tick={{ fill: '#334155', fontSize: 12 }} />
                   <YAxis
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#6b7280', fontSize: 12 }}
+                    tick={{ fill: '#475569', fontSize: 11 }}
                     tickFormatter={(v) => `${v}%`}
-                    domain={[0, (dataMax: number) => Math.max(10, Math.ceil(dataMax * 1.2))]}
+                    domain={[0, (dataMax: number) => Math.max(5, Math.ceil(dataMax * 1.25))]}
                   />
+                  <ReferenceLine y={0} stroke="#64748b" strokeWidth={1.5} />
                   <Tooltip
-                    cursor={{ fill: '#f3f4f6' }}
+                    cursor={{ fill: '#f1f5f9' }}
                     content={({ active, payload }) => {
                       if (!active || !payload || !payload.length) return null;
                       const pt = payload[0].payload as InadimplenciaMensalPoint;
                       return (
-                        <div className="bg-white border border-gray-200 rounded-lg shadow-md p-3 text-xs space-y-1">
+                        <div className="bg-white border border-gray-200 rounded-lg shadow-lg p-3 text-xs space-y-1">
                           <p className="font-bold text-[#1E2732]">{pt.name} / {selectedYear}</p>
-                          <p className="text-[#DC2626] font-semibold tabular-nums">
-                            Taxa: {pt.taxaInadimplencia.toFixed(1).replace('.', ',')}%
+                          <p
+                            className={cn(
+                              'font-semibold tabular-nums',
+                              pt.qtdTotal === 0
+                                ? 'text-gray-500'
+                                : pt.taxaInadimplencia > 5
+                                ? 'text-[#DC2626]'
+                                : pt.taxaInadimplencia > 0
+                                ? 'text-[#B45309]'
+                                : 'text-[#15803D]'
+                            )}
+                          >
+                            {pt.qtdTotal === 0
+                              ? 'Sem cobranças faturadas'
+                              : `Taxa: ${pt.taxaInadimplencia.toFixed(1).replace('.', ',')}%`}
                           </p>
-                          <p className="text-gray-600 tabular-nums">
-                            Em atraso: {formatCurrency(pt.valorInadimplente)} ({pt.qtdAtrasados}/{pt.qtdTotal})
-                          </p>
-                          <p className="text-gray-500 tabular-nums">
-                            Faturado: {formatCurrency(pt.totalFaturado)}
-                          </p>
+                          {pt.qtdTotal > 0 && (
+                            <>
+                              <p className="text-gray-700 tabular-nums">
+                                Em atraso: {formatCurrency(pt.valorInadimplente)} ({pt.qtdAtrasados}/{pt.qtdTotal})
+                              </p>
+                              <p className="text-gray-500 tabular-nums">
+                                Faturado: {formatCurrency(pt.totalFaturado)}
+                              </p>
+                            </>
+                          )}
                         </div>
                       );
                     }}
                   />
-                  <Bar dataKey="taxaInadimplencia" name="Taxa de Inadimplência (%)" radius={[4, 4, 0, 0]}>
+                  <Bar
+                    dataKey="taxaInadimplencia"
+                    name="Taxa de Inadimplência (%)"
+                    radius={[4, 4, 0, 0]}
+                    minPointSize={4}
+                    maxBarSize={36}
+                  >
                     {inadimplenciaMensalData.map((entry, idx) => (
                       <Cell
                         key={`inad-${idx}`}
                         fill={
-                          entry.taxaInadimplencia > 5
+                          entry.qtdTotal === 0
+                            ? '#E2E8F0'
+                            : entry.taxaInadimplencia > 5
                             ? '#DC2626'
                             : entry.taxaInadimplencia > 0
                             ? '#D97706'
-                            : '#CBD5E1'
+                            : '#16A34A'
                         }
                       />
                     ))}
+                    <LabelList
+                      dataKey="taxaInadimplencia"
+                      position="top"
+                      formatter={(val: any, _name?: any, idx?: any) => {
+                        const pt = typeof idx === 'number' ? inadimplenciaMensalData[idx] : undefined;
+                        if (pt && pt.qtdTotal === 0) return '';
+                        const num = Number(val || 0);
+                        return num > 0 ? `${num.toFixed(1).replace('.', ',')}%` : '0%';
+                      }}
+                      style={{ fill: '#334155', fontSize: 10, fontWeight: 600 }}
+                    />
                   </Bar>
                 </BarChart>
               </ResponsiveContainer>
@@ -778,15 +868,15 @@ export default function Dashboard() {
             </div>
             <div className="h-72 w-full">
               <ResponsiveContainer width="100%" height={288}>
-                <BarChart data={locacoesVencimentosData} margin={{ top: 8, right: 8, left: 0, bottom: 4 }}>
-                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280', fontSize: 11 }} />
+                <BarChart data={locacoesVencimentosData} margin={{ top: 12, right: 8, left: -8, bottom: 4 }}>
+                  <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#cbd5e1" />
+                  <XAxis dataKey="name" axisLine={{ stroke: '#cbd5e1' }} tickLine={false} tick={{ fill: '#334155', fontSize: 11 }} />
                   <YAxis
                     yAxisId="left"
                     allowDecimals={false}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#1E2732', fontSize: 12 }}
+                    tick={{ fill: '#1E2732', fontSize: 11 }}
                   />
                   <YAxis
                     yAxisId="right"
@@ -794,19 +884,20 @@ export default function Dashboard() {
                     allowDecimals={false}
                     axisLine={false}
                     tickLine={false}
-                    tick={{ fill: '#F47B20', fontSize: 12 }}
+                    tick={{ fill: '#C25A10', fontSize: 11 }}
                   />
                   <Tooltip
-                    cursor={{ fill: '#f3f4f6' }}
-                    contentStyle={{ borderRadius: '8px', border: '1px solid #e5e7eb', fontSize: '12px' }}
+                    cursor={{ fill: '#f1f5f9' }}
+                    contentStyle={{ borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px' }}
                   />
-                  <Legend wrapperStyle={{ fontSize: '12px' }} />
+                  <Legend wrapperStyle={{ fontSize: '12px', color: '#334155' }} />
                   <Bar
                     yAxisId="left"
                     dataKey="locacoesVigentes"
                     name="Locações Vigentes"
                     fill="#1E2732"
                     radius={[4, 4, 0, 0]}
+                    maxBarSize={24}
                   />
                   <Bar
                     yAxisId="right"
@@ -814,6 +905,7 @@ export default function Dashboard() {
                     name="Vencimentos no Mês"
                     fill="#F47B20"
                     radius={[4, 4, 0, 0]}
+                    maxBarSize={24}
                   />
                 </BarChart>
               </ResponsiveContainer>
@@ -869,12 +961,12 @@ export default function Dashboard() {
                       <td className="py-2 px-4 text-right whitespace-nowrap">
                         <span
                           className={cn(
-                            'font-semibold tabular-nums px-2 py-0.5 rounded border text-[11px]',
+                            'font-semibold tabular-nums text-xs',
                             item.diasRestantes <= 0
-                              ? 'bg-red-50 text-[#DC2626] border-red-200'
+                              ? 'text-[#DC2626]'
                               : item.diasRestantes <= 30
-                              ? 'bg-amber-50 text-[#D97706] border-amber-200'
-                              : 'bg-slate-50 text-[#1E2732] border-slate-200'
+                              ? 'text-[#B45309]'
+                              : 'text-[#1E2732]'
                           )}
                         >
                           {item.diasRestantes < 0
@@ -894,42 +986,83 @@ export default function Dashboard() {
       </section>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h2 className="text-lg font-bold text-[#1E2732] mb-6">Inadimplência, Taxa Adm e Contratos Ativos ({selectedYear})</h2>
+        <div className="bg-white p-6 rounded-xl border border-gray-200">
+          <div className="mb-4">
+            <h2 className="text-base font-bold text-[#1E2732]">
+              Inadimplência, Taxa Adm e Contratos Ativos ({selectedYear})
+            </h2>
+            <p className="text-xs text-gray-500">
+              Valores financeiros em reais (eixo esquerdo) e quantidade de contratos ativos (eixo direito)
+            </p>
+          </div>
           <div className="h-80 w-full">
             <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={chartData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280' }} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6b7280' }} />
-                <Tooltip 
-                  cursor={{ fill: '#f3f4f6' }}
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
-                  formatter={(value: number) => formatCurrency(value)}
+              <BarChart data={chartData} margin={{ top: 8, right: 8, left: 4, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#cbd5e1" />
+                <XAxis dataKey="name" axisLine={{ stroke: '#cbd5e1' }} tickLine={false} tick={{ fill: '#334155', fontSize: 12 }} />
+                <YAxis
+                  yAxisId="money"
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#475569', fontSize: 11 }}
+                  tickFormatter={formatCompactBRL}
                 />
-                <Bar dataKey="inadimplencia" name="Inadimplência" fill="#ef4444" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="receita" name="Taxa Adm" fill="#F47B20" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="contratosAtivos" name="Contratos Ativos" fill="#1E2732" radius={[4, 4, 0, 0]} />
+                <YAxis
+                  yAxisId="count"
+                  orientation="right"
+                  allowDecimals={false}
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#1E2732', fontSize: 11 }}
+                />
+                <ReferenceLine yAxisId="money" y={0} stroke="#64748b" strokeWidth={1} />
+                <Tooltip
+                  cursor={{ fill: '#f1f5f9' }}
+                  contentStyle={{ borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px' }}
+                  formatter={(value: number, name: string) =>
+                    name === 'Contratos Ativos'
+                      ? [`${value} contrato${value === 1 ? '' : 's'}`, name]
+                      : [formatCurrency(value), name]
+                  }
+                />
+                <Legend wrapperStyle={{ fontSize: '12px', color: '#334155' }} />
+                <Bar yAxisId="money" dataKey="inadimplencia" name="Inadimplência" fill="#DC2626" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                <Bar yAxisId="money" dataKey="receita" name="Taxa Adm" fill="#F47B20" radius={[4, 4, 0, 0]} maxBarSize={22} />
+                <Bar yAxisId="count" dataKey="contratosAtivos" name="Contratos Ativos" fill="#1E2732" radius={[4, 4, 0, 0]} maxBarSize={22} />
               </BarChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        <div className="bg-white p-6 rounded-2xl shadow-sm border border-gray-100">
-          <h2 className="text-lg font-bold text-[#1E2732] mb-6">Recebido vs Repassado ({selectedYear})</h2>
+        <div className="bg-white p-6 rounded-xl border border-gray-200">
+          <div className="mb-4">
+            <h2 className="text-base font-bold text-[#1E2732]">
+              Recebido vs Repassado ({selectedYear})
+            </h2>
+            <p className="text-xs text-gray-500">
+              Comparativo mensal entre total recebido de inquilinos e valor líquido repassado a proprietários
+            </p>
+          </div>
           <div className="h-80 w-full">
             <ResponsiveContainer width="100%" height={320}>
-              <BarChart data={chartData} margin={{ top: 5, right: 30, left: 20, bottom: 5 }}>
-                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#e5e7eb" />
-                <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{ fill: '#6b7280' }} />
-                <YAxis axisLine={false} tickLine={false} tick={{ fill: '#6b7280' }} tickFormatter={(value) => `R$ ${value}`} />
-                <Tooltip 
-                  cursor={{ fill: '#f3f4f6' }}
-                  contentStyle={{ borderRadius: '8px', border: 'none', boxShadow: '0 4px 6px -1px rgb(0 0 0 / 0.1)' }}
+              <BarChart data={chartData} margin={{ top: 8, right: 8, left: 4, bottom: 4 }}>
+                <CartesianGrid strokeDasharray="3 3" vertical={false} stroke="#cbd5e1" />
+                <XAxis dataKey="name" axisLine={{ stroke: '#cbd5e1' }} tickLine={false} tick={{ fill: '#334155', fontSize: 12 }} />
+                <YAxis
+                  axisLine={false}
+                  tickLine={false}
+                  tick={{ fill: '#475569', fontSize: 11 }}
+                  tickFormatter={formatCompactBRL}
+                />
+                <ReferenceLine y={0} stroke="#64748b" strokeWidth={1} />
+                <Tooltip
+                  cursor={{ fill: '#f1f5f9' }}
+                  contentStyle={{ borderRadius: '8px', border: '1px solid #cbd5e1', fontSize: '12px' }}
                   formatter={(value: number) => formatCurrency(value)}
                 />
-                <Bar dataKey="recebido" name="Recebido" fill="#1E2732" radius={[4, 4, 0, 0]} />
-                <Bar dataKey="repassado" name="Repassado" fill="#F47B20" radius={[4, 4, 0, 0]} />
+                <Legend wrapperStyle={{ fontSize: '12px', color: '#334155' }} />
+                <Bar dataKey="recebido" name="Recebido" fill="#1E2732" radius={[4, 4, 0, 0]} maxBarSize={26} />
+                <Bar dataKey="repassado" name="Repassado" fill="#F47B20" radius={[4, 4, 0, 0]} maxBarSize={26} />
               </BarChart>
             </ResponsiveContainer>
           </div>
@@ -939,16 +1072,16 @@ export default function Dashboard() {
   );
 }
 
-function MetricCard({ title, value, icon: Icon, color, bgColor }: { title: string, value: string, icon: any, color: string, bgColor: string }) {
+function MetricCard({ title, value, icon: Icon, color, bgColor }: { title: string; value: string; icon: any; color: string; bgColor: string }) {
   return (
-    <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 flex flex-col justify-between">
-      <div className="flex justify-between items-start mb-4">
-        <h3 className="text-sm font-medium text-gray-500">{title}</h3>
-        <div className={`p-2 rounded-lg ${bgColor}`}>
-          <Icon size={18} className={color} />
+    <div className="bg-white p-5 rounded-xl border border-gray-200 flex flex-col justify-between gap-3">
+      <div className="flex justify-between items-start gap-2">
+        <h3 className="text-xs font-semibold uppercase tracking-wide text-gray-500">{title}</h3>
+        <div className={`p-2 rounded-lg shrink-0 ${bgColor}`}>
+          <Icon size={16} className={color} />
         </div>
       </div>
-      <p className="text-2xl font-bold text-[#1E2732]">{value}</p>
+      <p className="text-2xl font-bold text-[#1E2732] tabular-nums">{value}</p>
     </div>
   );
 }

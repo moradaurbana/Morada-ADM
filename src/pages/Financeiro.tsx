@@ -11,6 +11,19 @@ import FechamentoComplementarModal from '../components/FechamentoComplementarMod
 import EnviarWhatsappCobrancaModal from '../components/EnviarWhatsappCobrancaModal';
 import EnviarWhatsappRepasseModal from '../components/EnviarWhatsappRepasseModal';
 import { useForm } from 'react-hook-form';
+import {
+  PageHeader,
+  FilterBar,
+  ViewToggle,
+  EmptyState,
+  SkeletonTable,
+  SkeletonCards,
+  TruncatedText,
+  useDebouncedValue,
+  useViewPreferences,
+  matchesMultiFieldSearch,
+} from '../components/ui';
+import { cn } from '../lib/utils';
 
 export type NaturezaDimobItem = 'comissao' | 'irrf_retido' | 'rendimento_bruto' | 'encargo_neutro';
 
@@ -123,6 +136,12 @@ export default function Financeiro() {
   const [isIndividualModalOpen, setIsIndividualModalOpen] = useState(false);
   const [isComplementarModalOpen, setIsComplementarModalOpen] = useState(false);
   const [searchTermIndividual, setSearchTermIndividual] = useState('');
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('Todos');
+  const [sortBy, setSortBy] = useState<string>('nome_asc');
+  const debouncedSearch = useDebouncedValue(searchTerm, 200);
+  const { viewMode, setViewMode, density, toggleDensity, cellPadding, rowText } =
+    useViewPreferences('financeiro', 'table');
 
   const [inquilinos, setInquilinos] = useState<Record<string, any>>({});
   const [proprietarios, setProprietarios] = useState<Record<string, any>>({});
@@ -192,26 +211,61 @@ export default function Financeiro() {
     }
   };
 
-  const filteredCobrancas = cobrancas
+  const cobrancasPeriodo = cobrancas.filter(cob => {
+    const [mes, ano] = cob.mesReferencia.split('/');
+    return mes === selectedMonth && ano === selectedYear;
+  });
+
+  const repassesPeriodo = repasses.filter(rep => {
+    const [mes, ano] = rep.mesReferencia.split('/');
+    return mes === selectedMonth && ano === selectedYear;
+  });
+
+  const filteredCobrancas = cobrancasPeriodo
     .filter(cob => {
-      const [mes, ano] = cob.mesReferencia.split('/');
-      return mes === selectedMonth && ano === selectedYear;
+      if (statusFilter !== 'Todos' && cob.status !== statusFilter) return false;
+      const contrato = contratos[cob.contratoId];
+      const imovel = contrato ? imoveis[contrato.imovelId] : undefined;
+      return matchesMultiFieldSearch(debouncedSearch, [
+        inquilinos[cob.inquilinoId]?.nome,
+        contrato?.codigo,
+        imovel?.codigo,
+        imovel?.endereco,
+        cob.mesReferencia,
+        cob.boletoAnexadoNome,
+      ]);
     })
     .sort((a, b) => {
+      if (sortBy === 'valor_desc') return (b.valorTotal || 0) - (a.valorTotal || 0);
+      if (sortBy === 'valor_asc') return (a.valorTotal || 0) - (b.valorTotal || 0);
+      if (sortBy === 'vencimento_asc') return (a.dataVencimento || '').localeCompare(b.dataVencimento || '');
       const nomeA = inquilinos[a.inquilinoId]?.nome || '';
       const nomeB = inquilinos[b.inquilinoId]?.nome || '';
-      return nomeA.localeCompare(nomeB);
+      return nomeA.localeCompare(nomeB, 'pt-BR');
     });
 
-  const filteredRepasses = repasses
+  const filteredRepasses = repassesPeriodo
     .filter(rep => {
-      const [mes, ano] = rep.mesReferencia.split('/');
-      return mes === selectedMonth && ano === selectedYear;
+      if (statusFilter !== 'Todos' && rep.status !== statusFilter) return false;
+      const contrato = contratos[rep.contratoId];
+      const imovel = contrato ? imoveis[contrato.imovelId] : undefined;
+      const benefNome = rep.isDevolucaoInquilino
+        ? inquilinos[rep.inquilinoId || '']?.nome
+        : proprietarios[rep.proprietarioId]?.nome;
+      return matchesMultiFieldSearch(debouncedSearch, [
+        benefNome,
+        contrato?.codigo,
+        imovel?.codigo,
+        imovel?.endereco,
+        rep.mesReferencia,
+      ]);
     })
     .sort((a, b) => {
+      if (sortBy === 'valor_desc') return (b.valorLiquido || 0) - (a.valorLiquido || 0);
+      if (sortBy === 'valor_asc') return (a.valorLiquido || 0) - (b.valorLiquido || 0);
       const nomeA = proprietarios[a.proprietarioId]?.nome || '';
       const nomeB = proprietarios[b.proprietarioId]?.nome || '';
-      return nomeA.localeCompare(nomeB);
+      return nomeA.localeCompare(nomeB, 'pt-BR');
     });
 
   const confirmarGeracaoCobrancas = () => {
@@ -817,183 +871,391 @@ export default function Financeiro() {
   };
 
   const getStatusBadge = (status: string) => {
-    switch(status) {
-      case 'Pago': return <span className="px-2 py-1 bg-green-100 text-green-700 rounded text-xs font-medium flex items-center gap-1 w-fit"><CheckCircle size={12}/> Pago</span>;
-      case 'Pendente': return <span className="px-2 py-1 bg-yellow-100 text-yellow-700 rounded text-xs font-medium flex items-center gap-1 w-fit"><Clock size={12}/> Pendente</span>;
-      case 'Atrasado': return <span className="px-2 py-1 bg-red-100 text-red-700 rounded text-xs font-medium flex items-center gap-1 w-fit"><AlertCircle size={12}/> Atrasado</span>;
-      default: return null;
+    switch (status) {
+      case 'Pago':
+        return (
+          <span className="text-emerald-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+            <CheckCircle size={13} /> Pago
+          </span>
+        );
+      case 'Pendente':
+        return (
+          <span className="text-amber-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+            <Clock size={13} /> Pendente
+          </span>
+        );
+      case 'Atrasado':
+        return (
+          <span className="text-red-700 text-xs font-semibold inline-flex items-center gap-1 whitespace-nowrap">
+            <AlertCircle size={13} /> Atrasado
+          </span>
+        );
+      default:
+        return null;
     }
   };
 
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732]">Financeiro</h1>
-          <p className="text-gray-500">Gestão de recebimentos e repasses</p>
-        </div>
-        <div className="flex items-center gap-4">
+    <div className="space-y-5">
+      <PageHeader
+        title="Financeiro"
+        subtitle={`Gestão de recebimentos e repasses — competência ${selectedMonth}/${selectedYear}`}
+        count={activeTab === 'receber' ? cobrancasPeriodo.length : repassesPeriodo.length}
+        countLabel={activeTab === 'receber' ? 'cobranças' : 'repasses'}
+        actions={
           <button
+            type="button"
             onClick={() => setIsComplementarModalOpen(true)}
-            className="bg-white border border-[#F47B20] text-[#F47B20] px-4 py-2 rounded-xl font-bold hover:bg-[#FFF5ED] transition-colors flex items-center gap-2"
+            className="h-9 bg-white border border-[#F47B20] text-[#F47B20] px-3.5 rounded-lg text-xs font-semibold hover:bg-[#FFF5ED] transition-colors inline-flex items-center gap-1.5 whitespace-nowrap shrink-0"
           >
-            <Plus size={20} />
+            <Plus size={15} />
             Fechamento Complementar
           </button>
+        }
+      />
+
+      {/* Controles de Competência e Geração */}
+      <div className="bg-white border border-gray-200 rounded-xl p-3 sm:p-4 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-semibold text-gray-500">Período exibido:</span>
+          <select
+            value={selectedMonth}
+            onChange={(e) => setSelectedMonth(e.target.value)}
+            aria-label="Mês de exibição"
+            className="h-9 px-2.5 text-xs font-medium bg-gray-50 border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:border-[#F47B20] cursor-pointer"
+          >
+            {Array.from({ length: 12 }).map((_, i) => {
+              const month = (i + 1).toString().padStart(2, '0');
+              return <option key={month} value={month}>{format(new Date(2000, i), 'MMMM', { locale: ptBR })}</option>;
+            })}
+          </select>
+          <select
+            value={selectedYear}
+            onChange={(e) => setSelectedYear(e.target.value)}
+            aria-label="Ano de exibição"
+            className="h-9 px-2.5 text-xs font-medium tabular-nums bg-gray-50 border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:border-[#F47B20] cursor-pointer"
+          >
+            {Array.from({ length: 5 }).map((_, i) => {
+              const year = (new Date().getFullYear() - 2 + i).toString();
+              return <option key={year} value={year}>{year}</option>;
+            })}
+          </select>
         </div>
-        <div className="flex flex-col gap-4">
-          <div className="flex items-center gap-2 bg-gray-50 p-2 rounded-lg border border-gray-200">
-            <span className="text-sm font-medium text-gray-600 px-2">Filtro:</span>
-            <select 
-              value={selectedMonth}
-              onChange={(e) => setSelectedMonth(e.target.value)}
-              className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-            >
-              {Array.from({ length: 12 }).map((_, i) => {
-                const month = (i + 1).toString().padStart(2, '0');
-                return <option key={month} value={month}>{format(new Date(2000, i), 'MMMM', { locale: ptBR })}</option>;
-              })}
-            </select>
-            <select 
-              value={selectedYear}
-              onChange={(e) => setSelectedYear(e.target.value)}
-              className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-            >
-              {Array.from({ length: 5 }).map((_, i) => {
-                const year = (new Date().getFullYear() - 2 + i).toString();
-                return <option key={year} value={year}>{year}</option>;
-              })}
-            </select>
-          </div>
-          
-          <div className="flex items-center gap-2 bg-[#1E2732]/5 p-2 rounded-lg border border-[#1E2732]/10">
-            <span className="text-sm font-medium text-[#1E2732] px-2">Gerar Competência:</span>
-            <select 
-              value={mesGeracao}
-              onChange={(e) => setMesGeracao(e.target.value)}
-              className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-            >
-              {Array.from({ length: 12 }).map((_, i) => {
-                const month = (i + 1).toString().padStart(2, '0');
-                return <option key={month} value={month}>{format(new Date(2000, i), 'MMMM', { locale: ptBR })}</option>;
-              })}
-            </select>
-            <select 
-              value={anoGeracao}
-              onChange={(e) => setAnoGeracao(e.target.value)}
-              className="p-2 border border-gray-300 rounded-lg outline-none focus:ring-2 focus:ring-[#F47B20]"
-            >
-              {Array.from({ length: 5 }).map((_, i) => {
-                const year = (new Date().getFullYear() - 2 + i).toString();
-                return <option key={year} value={year}>{year}</option>;
-              })}
-            </select>
-            <button 
-              onClick={confirmarGeracaoCobrancas}
-              disabled={gerando}
-              className="bg-[#F47B20] text-white px-4 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors flex items-center gap-2 font-medium disabled:opacity-50"
-            >
-              <RefreshCw size={18} className={gerando ? "animate-spin" : ""} />
-              {gerando ? 'Lote' : 'Gerar em Lote'}
-            </button>
-            <button 
-              onClick={() => setIsIndividualModalOpen(true)}
-              disabled={gerando}
-              className="bg-white text-[#F47B20] border border-[#F47B20] px-4 py-2 rounded-lg hover:bg-orange-50 transition-colors flex items-center gap-2 font-medium disabled:opacity-50"
-            >
-              <Plus size={18} />
-              Individual
-            </button>
-          </div>
+
+        <div className="flex flex-wrap items-center gap-2 pt-2 xl:pt-0 border-t xl:border-t-0 border-gray-100">
+          <span className="text-xs font-semibold text-[#1E2732]">Gerar competência:</span>
+          <select
+            value={mesGeracao}
+            onChange={(e) => setMesGeracao(e.target.value)}
+            aria-label="Mês para geração"
+            className="h-9 px-2.5 text-xs font-medium bg-white border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:border-[#F47B20] cursor-pointer"
+          >
+            {Array.from({ length: 12 }).map((_, i) => {
+              const month = (i + 1).toString().padStart(2, '0');
+              return <option key={month} value={month}>{format(new Date(2000, i), 'MMMM', { locale: ptBR })}</option>;
+            })}
+          </select>
+          <select
+            value={anoGeracao}
+            onChange={(e) => setAnoGeracao(e.target.value)}
+            aria-label="Ano para geração"
+            className="h-9 px-2.5 text-xs font-medium tabular-nums bg-white border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:border-[#F47B20] cursor-pointer"
+          >
+            {Array.from({ length: 5 }).map((_, i) => {
+              const year = (new Date().getFullYear() - 2 + i).toString();
+              return <option key={year} value={year}>{year}</option>;
+            })}
+          </select>
+          <button
+            type="button"
+            onClick={confirmarGeracaoCobrancas}
+            disabled={gerando}
+            className="h-9 bg-[#F47B20] text-white px-3.5 rounded-lg hover:bg-[#d96a1b] transition-colors inline-flex items-center gap-1.5 text-xs font-semibold disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <RefreshCw size={14} className={gerando ? 'animate-spin' : ''} />
+            {gerando ? 'Gerando...' : 'Gerar em Lote'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setIsIndividualModalOpen(true)}
+            disabled={gerando}
+            className="h-9 bg-white text-[#1E2732] border border-gray-200 px-3.5 rounded-lg hover:bg-gray-50 transition-colors inline-flex items-center gap-1.5 text-xs font-semibold disabled:opacity-50 whitespace-nowrap shrink-0"
+          >
+            <Plus size={14} />
+            Individual
+          </button>
         </div>
       </div>
 
-      <div className="flex gap-4 border-b border-gray-200">
+      {/* Abas Principais */}
+      <div className="flex gap-6 border-b border-gray-200 overflow-x-auto">
         <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative ${activeTab === 'receber' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('receber')}
+          type="button"
+          className={cn(
+            'pb-3 text-sm font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0',
+            activeTab === 'receber'
+              ? 'border-[#F47B20] text-[#1E2732]'
+              : 'border-transparent text-gray-500 hover:text-[#1E2732]'
+          )}
+          onClick={() => {
+            setActiveTab('receber');
+            setStatusFilter('Todos');
+          }}
         >
           Contas a Receber (Inquilinos)
-          {activeTab === 'receber' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
+          <span className="ml-2 text-xs tabular-nums text-gray-400">{cobrancasPeriodo.length}</span>
         </button>
         <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative ${activeTab === 'pagar' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('pagar')}
+          type="button"
+          className={cn(
+            'pb-3 text-sm font-semibold transition-colors border-b-2 whitespace-nowrap shrink-0',
+            activeTab === 'pagar'
+              ? 'border-[#F47B20] text-[#1E2732]'
+              : 'border-transparent text-gray-500 hover:text-[#1E2732]'
+          )}
+          onClick={() => {
+            setActiveTab('pagar');
+            setStatusFilter('Todos');
+          }}
         >
           Contas a Pagar (Repasses)
-          {activeTab === 'pagar' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
+          <span className="ml-2 text-xs tabular-nums text-gray-400">{repassesPeriodo.length}</span>
         </button>
       </div>
 
+      <FilterBar
+        searchValue={searchTerm}
+        onSearchChange={setSearchTerm}
+        searchPlaceholder={
+          activeTab === 'receber'
+            ? 'Buscar por inquilino, contrato, imóvel ou boleto...'
+            : 'Buscar por proprietário, beneficiário, contrato ou imóvel...'
+        }
+        filters={
+          activeTab === 'receber'
+            ? [
+                { value: 'Todos', label: 'Todos', count: cobrancasPeriodo.length },
+                { value: 'Pago', label: 'Pago', count: cobrancasPeriodo.filter(c => c.status === 'Pago').length },
+                { value: 'Pendente', label: 'Pendente', count: cobrancasPeriodo.filter(c => c.status === 'Pendente').length },
+                { value: 'Atrasado', label: 'Atrasado', count: cobrancasPeriodo.filter(c => c.status === 'Atrasado').length },
+              ]
+            : [
+                { value: 'Todos', label: 'Todos', count: repassesPeriodo.length },
+                { value: 'Pago', label: 'Pago', count: repassesPeriodo.filter(r => r.status === 'Pago').length },
+                { value: 'Pendente', label: 'Pendente', count: repassesPeriodo.filter(r => r.status === 'Pendente').length },
+              ]
+        }
+        activeFilter={statusFilter}
+        onFilterChange={setStatusFilter}
+        sortOptions={
+          activeTab === 'receber'
+            ? [
+                { value: 'nome_asc', label: 'Nome (A–Z)' },
+                { value: 'vencimento_asc', label: 'Vencimento' },
+                { value: 'valor_desc', label: 'Maior valor' },
+                { value: 'valor_asc', label: 'Menor valor' },
+              ]
+            : [
+                { value: 'nome_asc', label: 'Nome (A–Z)' },
+                { value: 'valor_desc', label: 'Maior líquido' },
+                { value: 'valor_asc', label: 'Menor líquido' },
+              ]
+        }
+        sortValue={sortBy}
+        onSortChange={setSortBy}
+        resultCount={activeTab === 'receber' ? filteredCobrancas.length : filteredRepasses.length}
+        totalCount={activeTab === 'receber' ? cobrancasPeriodo.length : repassesPeriodo.length}
+        hasActiveFilters={Boolean(searchTerm.trim() || statusFilter !== 'Todos')}
+        onClearFilters={() => {
+          setSearchTerm('');
+          setStatusFilter('Todos');
+        }}
+        rightSlot={
+          <ViewToggle
+            viewMode={viewMode}
+            onViewModeChange={setViewMode}
+            density={density}
+            onToggleDensity={toggleDensity}
+          />
+        }
+      />
+
       {loading ? (
-        <div className="text-center py-10">Carregando...</div>
-      ) : (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-          <div className="overflow-x-auto">
-            {activeTab === 'receber' ? (
-              <table className="w-full text-left border-collapse">
+        viewMode === 'table' ? <SkeletonTable rows={6} cols={6} /> : <SkeletonCards count={6} />
+      ) : activeTab === 'receber' ? (
+        filteredCobrancas.length === 0 ? (
+          <EmptyState
+            title="Nenhuma cobrança encontrada"
+            description={`Não há cobranças para ${selectedMonth}/${selectedYear} com os filtros aplicados.`}
+            actionLabel={searchTerm || statusFilter !== 'Todos' ? 'Limpar filtros' : undefined}
+            onAction={
+              searchTerm || statusFilter !== 'Todos'
+                ? () => {
+                    setSearchTerm('');
+                    setStatusFilter('Todos');
+                  }
+                : undefined
+            }
+          />
+        ) : viewMode === 'cards' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredCobrancas.map(cob => (
+              <div key={cob.id} className="bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-3">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2 text-xs">
+                      {getStatusBadge(cob.status)}
+                      <span className="text-gray-300">·</span>
+                      <span className="font-mono text-gray-500 tabular-nums">
+                        {contratos[cob.contratoId]?.codigo || '—'}
+                      </span>
+                    </div>
+                    <TruncatedText
+                      text={inquilinos[cob.inquilinoId]?.nome || 'Desconhecido'}
+                      className="font-semibold text-[#1E2732] text-sm mt-1"
+                    />
+                  </div>
+                  <span className="text-sm font-bold text-[#1E2732] tabular-nums whitespace-nowrap">
+                    {formatCurrency(cob.valorTotal)}
+                  </span>
+                </div>
+                <div className="text-xs text-gray-500 flex flex-wrap items-center gap-x-2 gap-y-1">
+                  <span className="tabular-nums">Ref: {cob.mesReferencia}</span>
+                  <span>·</span>
+                  <span className="tabular-nums">Venc: {format(new Date(cob.dataVencimento), 'dd/MM/yyyy')}</span>
+                  {cob.isComplementar && <span className="text-[#C25A10] font-semibold">· Complementar</span>}
+                  {cob.compensacaoCaucao?.ativo && <span className="text-amber-800 font-semibold">· Caução</span>}
+                  {cob.whatsappEnviado && <span className="text-emerald-700 font-semibold">· WhatsApp enviado</span>}
+                </div>
+                <div className="pt-2.5 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-0.5">
+                    <button
+                      onClick={() => downloadInquilinoPDF(cob)}
+                      disabled={baixandoPdf === cob.id}
+                      className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
+                      title="Baixar Prestação de Contas"
+                    >
+                      <Download size={16} />
+                    </button>
+                    <label
+                      className="inline-flex p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                      title="Anexar Boleto PDF e Conferir Envio WhatsApp"
+                    >
+                      <Paperclip size={16} />
+                      <input
+                        type="file"
+                        accept=".pdf,application/pdf"
+                        className="hidden"
+                        onChange={(e) => {
+                          const file = e.target.files?.[0] || null;
+                          e.target.value = '';
+                          if (file) setWhatsappTarget({ cobranca: cob, file });
+                        }}
+                      />
+                    </label>
+                    <button
+                      onClick={() => setWhatsappTarget({ cobranca: cob, file: null })}
+                      className={cn(
+                        'p-1.5 rounded-lg transition-colors',
+                        cob.whatsappEnviado ? 'text-emerald-700 hover:bg-emerald-50' : 'text-gray-500 hover:text-emerald-700 hover:bg-emerald-50'
+                      )}
+                      title={cob.whatsappEnviado ? 'Reenviar / Conferir WhatsApp' : 'Conferir e Enviar WhatsApp'}
+                    >
+                      <MessageCircle size={16} />
+                    </button>
+                    <button
+                      onClick={() => openEditCobranca(cob)}
+                      className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
+                      title="Revisar / Editar Valores"
+                    >
+                      <Edit2 size={16} />
+                    </button>
+                    <button
+                      onClick={() => handleDeleteCobranca(cob.id)}
+                      className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                      title="Excluir Cobrança"
+                    >
+                      <Trash2 size={16} />
+                    </button>
+                  </div>
+                  {cob.status !== 'Pago' && (
+                    <button
+                      onClick={() => marcarComoPago(cob)}
+                      className="text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 font-semibold transition-colors whitespace-nowrap"
+                    >
+                      Marcar Pago
+                    </button>
+                  )}
+                </div>
+              </div>
+            ))}
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className={cn('w-full text-left border-collapse', rowText)}>
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="p-4 font-medium text-gray-500 text-sm">Inquilino / Contrato</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Referência</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Vencimento</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Valor</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Status</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm text-right">Ações</th>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500">
+                    <th className={cellPadding}>Inquilino / Contrato</th>
+                    <th className={cellPadding}>Referência</th>
+                    <th className={cellPadding}>Vencimento</th>
+                    <th className={cn(cellPadding, 'text-right')}>Valor</th>
+                    <th className={cellPadding}>Status</th>
+                    <th className={cn(cellPadding, 'text-right')}>Ações</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {filteredCobrancas.length === 0 ? (
-                    <tr><td colSpan={6} className="p-8 text-center text-gray-500">Nenhuma cobrança encontrada para o período.</td></tr>
-                  ) : (
-                    filteredCobrancas.map(cob => (
-                      <tr key={cob.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                        <td className="p-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-[#1E2732]">{inquilinos[cob.inquilinoId]?.nome || 'Desconhecido'}</p>
-                            {cob.isComplementar && (
-                              <span className="text-[10px] bg-orange-100 text-[#F47B20] font-bold px-1.5 py-0.5 rounded-full uppercase">
-                                Complementar
-                              </span>
-                            )}
-                            {cob.compensacaoCaucao?.ativo && (
-                              <span className="text-[10px] bg-amber-100 text-amber-800 font-bold px-1.5 py-0.5 rounded-full uppercase">
-                                Caução Compensada
-                              </span>
-                            )}
-                            {cob.whatsappEnviado && (
-                              <span
-                                className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full uppercase inline-flex items-center gap-1"
-                                title={`Enviado para ${cob.whatsappDestinatarioNome || ''} (${cob.whatsappDestinatarioNumero || ''})${cob.whatsappEnviadoEm ? ` em ${format(new Date(cob.whatsappEnviadoEm), 'dd/MM/yyyy HH:mm')}` : ''}`}
-                              >
-                                <MessageCircle size={10} />
-                                WhatsApp Enviado
-                              </span>
-                            )}
-                          </div>
-                          <p className="text-xs text-gray-500">
-                            CT: {contratos[cob.contratoId]?.codigo}
-                            {cob.boletoAnexadoNome ? ` • Boleto: ${cob.boletoAnexadoNome}` : ''}
-                          </p>
-                        </td>
-                        <td className="p-4 text-sm text-gray-600">{cob.mesReferencia}</td>
-                        <td className="p-4 text-sm text-gray-600">{format(new Date(cob.dataVencimento), 'dd/MM/yyyy')}</td>
-                        <td className="p-4 font-bold text-[#1E2732]">{formatCurrency(cob.valorTotal)}</td>
-                        <td className="p-4">{getStatusBadge(cob.status)}</td>
-                        <td className="p-4 text-right space-x-1 whitespace-nowrap">
-                          <button 
+                <tbody className="divide-y divide-gray-100">
+                  {filteredCobrancas.map(cob => (
+                    <tr key={cob.id} className="hover:bg-gray-50/80 transition-colors">
+                      <td className={cn(cellPadding, 'max-w-[300px]')}>
+                        <TruncatedText
+                          text={inquilinos[cob.inquilinoId]?.nome || 'Desconhecido'}
+                          className="font-semibold text-[#1E2732]"
+                        />
+                        <div className="text-xs text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                          <span className="font-mono tabular-nums">CT: {contratos[cob.contratoId]?.codigo}</span>
+                          {cob.isComplementar && <span className="text-[#C25A10] font-semibold">· Complementar</span>}
+                          {cob.compensacaoCaucao?.ativo && <span className="text-amber-800 font-semibold">· Caução Compensada</span>}
+                          {cob.whatsappEnviado && (
+                            <span
+                              className="text-emerald-700 font-semibold inline-flex items-center gap-1"
+                              title={`Enviado para ${cob.whatsappDestinatarioNome || ''} (${cob.whatsappDestinatarioNumero || ''})${cob.whatsappEnviadoEm ? ` em ${format(new Date(cob.whatsappEnviadoEm), 'dd/MM/yyyy HH:mm')}` : ''}`}
+                            >
+                              · WhatsApp enviado
+                            </span>
+                          )}
+                          {cob.boletoAnexadoNome && (
+                            <span className="truncate max-w-[160px]" title={cob.boletoAnexadoNome}>
+                              · Boleto: {cob.boletoAnexadoNome}
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className={cn(cellPadding, 'text-xs text-gray-600 tabular-nums whitespace-nowrap')}>
+                        {cob.mesReferencia}
+                      </td>
+                      <td className={cn(cellPadding, 'text-xs text-gray-600 tabular-nums whitespace-nowrap')}>
+                        {format(new Date(cob.dataVencimento), 'dd/MM/yyyy')}
+                      </td>
+                      <td className={cn(cellPadding, 'text-right font-bold text-[#1E2732] tabular-nums whitespace-nowrap')}>
+                        {formatCurrency(cob.valorTotal)}
+                      </td>
+                      <td className={cellPadding}>{getStatusBadge(cob.status)}</td>
+                      <td className={cn(cellPadding, 'text-right whitespace-nowrap')}>
+                        <div className="inline-flex items-center gap-0.5">
+                          <button
                             onClick={() => downloadInquilinoPDF(cob)}
                             disabled={baixandoPdf === cob.id}
-                            className="p-2 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
+                            className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
                             title="Baixar Prestação de Contas"
                           >
-                            <Download size={18} />
+                            <Download size={16} />
                           </button>
                           <label
-                            className="inline-flex p-2 text-gray-500 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors cursor-pointer"
+                            className="inline-flex p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
                             title="Anexar Boleto PDF e Conferir Envio WhatsApp"
                           >
-                            <Paperclip size={18} />
+                            <Paperclip size={16} />
                             <input
                               type="file"
                               accept=".pdf,application/pdf"
@@ -1001,191 +1263,318 @@ export default function Financeiro() {
                               onChange={(e) => {
                                 const file = e.target.files?.[0] || null;
                                 e.target.value = '';
-                                if (file) {
-                                  setWhatsappTarget({ cobranca: cob, file });
-                                }
+                                if (file) setWhatsappTarget({ cobranca: cob, file });
                               }}
                             />
                           </label>
                           <button
                             onClick={() => setWhatsappTarget({ cobranca: cob, file: null })}
-                            className={`p-2 rounded-lg transition-colors ${
+                            className={cn(
+                              'p-1.5 rounded-lg transition-colors',
                               cob.whatsappEnviado
-                                ? 'text-green-600 hover:bg-green-50'
-                                : 'text-gray-500 hover:text-green-600 hover:bg-green-50'
-                            }`}
+                                ? 'text-emerald-700 hover:bg-emerald-50'
+                                : 'text-gray-500 hover:text-emerald-700 hover:bg-emerald-50'
+                            )}
                             title={cob.whatsappEnviado ? 'Reenviar / Conferir WhatsApp' : 'Conferir e Enviar WhatsApp'}
                           >
-                            <MessageCircle size={18} />
+                            <MessageCircle size={16} />
                           </button>
-                          <button 
+                          <button
                             onClick={() => openEditCobranca(cob)}
-                            className="p-2 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
+                            className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
                             title="Revisar / Editar Valores"
                           >
-                            <Edit2 size={18} />
+                            <Edit2 size={16} />
                           </button>
-                          <button 
+                          <button
                             onClick={() => handleDeleteCobranca(cob.id)}
-                            className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
+                            className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
                             title="Excluir Cobrança"
                           >
-                            <Trash2 size={18} />
+                            <Trash2 size={16} />
                           </button>
                           {cob.status !== 'Pago' && (
-                            <button 
+                            <button
                               onClick={() => marcarComoPago(cob)}
-                              className="text-sm bg-green-50 text-green-600 px-3 py-1.5 rounded-lg hover:bg-green-100 font-medium transition-colors"
+                              className="ml-1 text-xs bg-emerald-50 text-emerald-700 px-2.5 py-1.5 rounded-lg hover:bg-emerald-100 font-semibold transition-colors"
                             >
                               Marcar Pago
                             </button>
                           )}
-                        </td>
-                      </tr>
-                    ))
-                  )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
                 </tbody>
               </table>
-            ) : activeTab === 'pagar' ? (
-              <table className="w-full text-left border-collapse">
+            </div>
+          </div>
+        )
+      ) : activeTab === 'pagar' ? (
+        filteredRepasses.length === 0 ? (
+          <EmptyState
+            title="Nenhum repasse encontrado"
+            description={`Não há repasses para ${selectedMonth}/${selectedYear} com os filtros aplicados.`}
+            actionLabel={searchTerm || statusFilter !== 'Todos' ? 'Limpar filtros' : undefined}
+            onAction={
+              searchTerm || statusFilter !== 'Todos'
+                ? () => {
+                    setSearchTerm('');
+                    setStatusFilter('Todos');
+                  }
+                : undefined
+            }
+          />
+        ) : viewMode === 'cards' ? (
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+            {filteredRepasses.map(rep => {
+              const resumoEnvio = (rep.whatsappComprovantesEnviados || [])
+                .map(id => {
+                  if (id === 'comprovante_repasse') return 'Repasse';
+                  if (id === 'comprovante_condominio') return 'Cond.';
+                  if (id === 'comprovante_iptu') return 'IPTU';
+                  if (id === 'prestacao_proprietario') return 'Prestação';
+                  return '';
+                })
+                .filter(Boolean)
+                .join(' + ');
+              const benefNome = rep.isDevolucaoInquilino
+                ? `Devolução Inquilino: ${inquilinos[rep.inquilinoId || '']?.nome || 'Inquilino'}`
+                : proprietarios[rep.proprietarioId]?.nome || 'Desconhecido';
+              return (
+                <div key={rep.id} className="bg-white border border-gray-200 rounded-xl p-4 flex flex-col gap-3">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2 text-xs">
+                        {getStatusBadge(rep.status)}
+                        <span className="text-gray-300">·</span>
+                        <span className="font-mono text-gray-500 tabular-nums">
+                          {contratos[rep.contratoId]?.codigo || '—'}
+                        </span>
+                      </div>
+                      <TruncatedText text={benefNome} className="font-semibold text-[#1E2732] text-sm mt-1" />
+                    </div>
+                    <span className="text-sm font-bold text-[#1E2732] tabular-nums whitespace-nowrap">
+                      {formatCurrency(rep.valorLiquido)}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-500 flex flex-wrap gap-x-2 gap-y-1 tabular-nums">
+                    <span>Bruto: {formatCurrency(rep.valorRecebido)}</span>
+                    <span>·</span>
+                    <span className="text-red-700">Taxa: -{formatCurrency(rep.taxaAdministracao)}</span>
+                    {rep.isComplementar && <span className="text-[#C25A10] font-semibold">· Complementar</span>}
+                    {rep.whatsappEnviado && (
+                      <span className="text-emerald-700 font-semibold">
+                        · {resumoEnvio ? `Whats: ${resumoEnvio}` : 'WhatsApp enviado'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="pt-2.5 border-t border-gray-100 flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-0.5">
+                      <button
+                        onClick={() => downloadProprietarioPDF(rep)}
+                        disabled={baixandoPdf === rep.id}
+                        className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
+                        title="Baixar Recibo de Repasse"
+                      >
+                        <Download size={16} />
+                      </button>
+                      {!rep.isDevolucaoInquilino && (
+                        <>
+                          <label
+                            className="inline-flex p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                            title="Anexar Comprovante de Transferência"
+                          >
+                            <Paperclip size={16} />
+                            <input
+                              type="file"
+                              accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                              className="hidden"
+                              onChange={(e) => {
+                                const file = e.target.files?.[0] || null;
+                                e.target.value = '';
+                                if (file) setWhatsappRepasseTarget({ repasse: rep, file });
+                              }}
+                            />
+                          </label>
+                          <button
+                            onClick={() => setWhatsappRepasseTarget({ repasse: rep, file: null })}
+                            className={cn(
+                              'p-1.5 rounded-lg transition-colors',
+                              rep.whatsappEnviado ? 'text-emerald-700 hover:bg-emerald-50' : 'text-gray-500 hover:text-emerald-700 hover:bg-emerald-50'
+                            )}
+                            title={rep.whatsappEnviado ? 'Reenviar / Conferir Comprovantes no WhatsApp' : 'Conferir Comprovantes e Enviar WhatsApp'}
+                          >
+                            <MessageCircle size={16} />
+                          </button>
+                        </>
+                      )}
+                      <button
+                        onClick={() => openEditRepasse(rep)}
+                        className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
+                        title="Revisar / Editar Valores"
+                      >
+                        <Edit2 size={16} />
+                      </button>
+                      <button
+                        onClick={() => handleDeleteRepasse(rep.id)}
+                        className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                        title="Excluir Repasse"
+                      >
+                        <Trash2 size={16} />
+                      </button>
+                    </div>
+                    {rep.status !== 'Pago' && (
+                      <button
+                        onClick={() => marcarRepassePago(rep.id)}
+                        className="text-xs bg-blue-50 text-blue-700 px-2.5 py-1.5 rounded-lg hover:bg-blue-100 font-semibold transition-colors whitespace-nowrap"
+                      >
+                        Efetuar Repasse
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        ) : (
+          <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className={cn('w-full text-left border-collapse', rowText)}>
                 <thead>
-                  <tr className="bg-gray-50 border-b border-gray-100">
-                    <th className="p-4 font-medium text-gray-500 text-sm">Proprietário / Contrato</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Referência</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Valor Bruto</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Taxa Adm</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Líquido a Repassar</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm">Status</th>
-                    <th className="p-4 font-medium text-gray-500 text-sm text-right">Ações</th>
+                  <tr className="bg-gray-50 border-b border-gray-200 text-xs font-semibold text-gray-500">
+                    <th className={cellPadding}>Proprietário / Contrato</th>
+                    <th className={cellPadding}>Referência</th>
+                    <th className={cn(cellPadding, 'text-right')}>Valor Bruto</th>
+                    <th className={cn(cellPadding, 'text-right')}>Taxa Adm</th>
+                    <th className={cn(cellPadding, 'text-right')}>Líquido a Repassar</th>
+                    <th className={cellPadding}>Status</th>
+                    <th className={cn(cellPadding, 'text-right')}>Ações</th>
                   </tr>
                 </thead>
-                <tbody>
-                  {filteredRepasses.length === 0 ? (
-                    <tr><td colSpan={7} className="p-8 text-center text-gray-500">Nenhum repasse encontrado para o período.</td></tr>
-                  ) : (
-                    filteredRepasses.map(rep => {
-                      const resumoEnvio = (rep.whatsappComprovantesEnviados || [])
-                        .map(id => {
-                          if (id === 'comprovante_repasse') return 'Repasse';
-                          if (id === 'comprovante_condominio') return 'Cond.';
-                          if (id === 'comprovante_iptu') return 'IPTU';
-                          if (id === 'prestacao_proprietario') return 'Prestação';
-                          return '';
-                        })
-                        .filter(Boolean)
-                        .join(' + ');
+                <tbody className="divide-y divide-gray-100">
+                  {filteredRepasses.map(rep => {
+                    const resumoEnvio = (rep.whatsappComprovantesEnviados || [])
+                      .map(id => {
+                        if (id === 'comprovante_repasse') return 'Repasse';
+                        if (id === 'comprovante_condominio') return 'Cond.';
+                        if (id === 'comprovante_iptu') return 'IPTU';
+                        if (id === 'prestacao_proprietario') return 'Prestação';
+                        return '';
+                      })
+                      .filter(Boolean)
+                      .join(' + ');
 
-                      return (
-                      <tr key={rep.id} className="border-b border-gray-50 hover:bg-gray-50 transition-colors">
-                        <td className="p-4">
-                          <div className="flex flex-wrap items-center gap-2">
-                            <p className="font-medium text-[#1E2732]">
-                              {rep.isDevolucaoInquilino
-                                ? `Devolução Inquilino: ${inquilinos[rep.inquilinoId || '']?.nome || 'Inquilino'}`
-                                : (proprietarios[rep.proprietarioId]?.nome || 'Desconhecido')}
-                            </p>
-                            {rep.isComplementar && (
-                              <span className="text-[10px] bg-orange-100 text-[#F47B20] font-bold px-1.5 py-0.5 rounded-full uppercase">
-                                Complementar
-                              </span>
-                            )}
-                            {rep.isDevolucaoInquilino && (
-                              <span className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full uppercase">
-                                Caução
-                              </span>
-                            )}
+                    const benefNome = rep.isDevolucaoInquilino
+                      ? `Devolução Inquilino: ${inquilinos[rep.inquilinoId || '']?.nome || 'Inquilino'}`
+                      : proprietarios[rep.proprietarioId]?.nome || 'Desconhecido';
+
+                    return (
+                      <tr key={rep.id} className="hover:bg-gray-50/80 transition-colors">
+                        <td className={cn(cellPadding, 'max-w-[300px]')}>
+                          <TruncatedText text={benefNome} className="font-semibold text-[#1E2732]" />
+                          <div className="text-xs text-gray-500 flex flex-wrap items-center gap-x-1.5 gap-y-0.5 mt-0.5">
+                            <span className="font-mono tabular-nums">CT: {contratos[rep.contratoId]?.codigo}</span>
+                            {rep.isComplementar && <span className="text-[#C25A10] font-semibold">· Complementar</span>}
+                            {rep.isDevolucaoInquilino && <span className="text-emerald-700 font-semibold">· Caução</span>}
                             {rep.whatsappEnviado && (
                               <span
-                                className="text-[10px] bg-green-100 text-green-700 font-bold px-1.5 py-0.5 rounded-full uppercase inline-flex items-center gap-1"
+                                className="text-emerald-700 font-semibold"
                                 title={`Enviado para ${rep.whatsappDestinatarioNome || ''} (${rep.whatsappDestinatarioNumero || ''})${rep.whatsappEnviadoEm ? ` em ${format(new Date(rep.whatsappEnviadoEm), 'dd/MM/yyyy HH:mm')}` : ''}${resumoEnvio ? ` • Itens: ${resumoEnvio}` : ''}`}
                               >
-                                <MessageCircle size={10} />
-                                {resumoEnvio ? `Whats: ${resumoEnvio}` : 'WhatsApp Enviado'}
+                                · {resumoEnvio ? `Whats: ${resumoEnvio}` : 'WhatsApp enviado'}
                               </span>
                             )}
                           </div>
-                          <p className="text-xs text-gray-500">CT: {contratos[rep.contratoId]?.codigo}</p>
                         </td>
-                        <td className="p-4 text-sm text-gray-600">{rep.mesReferencia}</td>
-                        <td className="p-4 text-sm text-gray-600">{formatCurrency(rep.valorRecebido)}</td>
-                        <td className="p-4 text-sm text-red-500">-{formatCurrency(rep.taxaAdministracao)}</td>
-                        <td className="p-4 font-bold text-[#1E2732]">{formatCurrency(rep.valorLiquido)}</td>
-                        <td className="p-4">{getStatusBadge(rep.status)}</td>
-                        <td className="p-4 text-right space-x-1 whitespace-nowrap">
-                          <button 
-                            onClick={() => downloadProprietarioPDF(rep)}
-                            disabled={baixandoPdf === rep.id}
-                            className="p-2 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
-                            title="Baixar Recibo de Repasse"
-                          >
-                            <Download size={18} />
-                          </button>
-                          {!rep.isDevolucaoInquilino && (
-                            <>
-                              <label
-                                className="inline-flex p-2 text-gray-500 hover:text-green-600 hover:bg-green-50 rounded-lg transition-colors cursor-pointer"
-                                title="Anexar Comprovante de Transferência e Conferir Envio WhatsApp"
-                              >
-                                <Paperclip size={18} />
-                                <input
-                                  type="file"
-                                  accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
-                                  className="hidden"
-                                  onChange={(e) => {
-                                    const file = e.target.files?.[0] || null;
-                                    e.target.value = '';
-                                    if (file) {
-                                      setWhatsappRepasseTarget({ repasse: rep, file });
-                                    }
-                                  }}
-                                />
-                              </label>
-                              <button
-                                onClick={() => setWhatsappRepasseTarget({ repasse: rep, file: null })}
-                                className={`p-2 rounded-lg transition-colors ${
-                                  rep.whatsappEnviado
-                                    ? 'text-green-600 hover:bg-green-50'
-                                    : 'text-gray-500 hover:text-green-600 hover:bg-green-50'
-                                }`}
-                                title={rep.whatsappEnviado ? 'Reenviar / Conferir Comprovantes no WhatsApp' : 'Conferir Comprovantes e Enviar WhatsApp'}
-                              >
-                                <MessageCircle size={18} />
-                              </button>
-                            </>
-                          )}
-                          <button 
-                            onClick={() => openEditRepasse(rep)}
-                            className="p-2 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
-                            title="Revisar / Editar Valores"
-                          >
-                            <Edit2 size={18} />
-                          </button>
-                          <button 
-                            onClick={() => handleDeleteRepasse(rep.id)}
-                            className="p-2 text-gray-500 hover:text-red-600 hover:bg-red-50 rounded-lg transition-colors"
-                            title="Excluir Repasse"
-                          >
-                            <Trash2 size={18} />
-                          </button>
-                          {rep.status !== 'Pago' && (
-                            <button 
-                              onClick={() => marcarRepassePago(rep.id)}
-                              className="text-sm bg-blue-50 text-blue-600 px-3 py-1.5 rounded-lg hover:bg-blue-100 font-medium transition-colors"
+                        <td className={cn(cellPadding, 'text-xs text-gray-600 tabular-nums whitespace-nowrap')}>
+                          {rep.mesReferencia}
+                        </td>
+                        <td className={cn(cellPadding, 'text-right text-xs text-gray-700 tabular-nums whitespace-nowrap')}>
+                          {formatCurrency(rep.valorRecebido)}
+                        </td>
+                        <td className={cn(cellPadding, 'text-right text-xs text-red-700 tabular-nums whitespace-nowrap')}>
+                          -{formatCurrency(rep.taxaAdministracao)}
+                        </td>
+                        <td className={cn(cellPadding, 'text-right font-bold text-[#1E2732] tabular-nums whitespace-nowrap')}>
+                          {formatCurrency(rep.valorLiquido)}
+                        </td>
+                        <td className={cellPadding}>{getStatusBadge(rep.status)}</td>
+                        <td className={cn(cellPadding, 'text-right whitespace-nowrap')}>
+                          <div className="inline-flex items-center gap-0.5">
+                            <button
+                              onClick={() => downloadProprietarioPDF(rep)}
+                              disabled={baixandoPdf === rep.id}
+                              className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors disabled:opacity-50"
+                              title="Baixar Recibo de Repasse"
                             >
-                              Efetuar Repasse
+                              <Download size={16} />
                             </button>
-                          )}
+                            {!rep.isDevolucaoInquilino && (
+                              <>
+                                <label
+                                  className="inline-flex p-1.5 text-gray-500 hover:text-emerald-700 hover:bg-emerald-50 rounded-lg transition-colors cursor-pointer"
+                                  title="Anexar Comprovante de Transferência e Conferir Envio WhatsApp"
+                                >
+                                  <Paperclip size={16} />
+                                  <input
+                                    type="file"
+                                    accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                                    className="hidden"
+                                    onChange={(e) => {
+                                      const file = e.target.files?.[0] || null;
+                                      e.target.value = '';
+                                      if (file) setWhatsappRepasseTarget({ repasse: rep, file });
+                                    }}
+                                  />
+                                </label>
+                                <button
+                                  onClick={() => setWhatsappRepasseTarget({ repasse: rep, file: null })}
+                                  className={cn(
+                                    'p-1.5 rounded-lg transition-colors',
+                                    rep.whatsappEnviado
+                                      ? 'text-emerald-700 hover:bg-emerald-50'
+                                      : 'text-gray-500 hover:text-emerald-700 hover:bg-emerald-50'
+                                  )}
+                                  title={rep.whatsappEnviado ? 'Reenviar / Conferir Comprovantes no WhatsApp' : 'Conferir Comprovantes e Enviar WhatsApp'}
+                                >
+                                  <MessageCircle size={16} />
+                                </button>
+                              </>
+                            )}
+                            <button
+                              onClick={() => openEditRepasse(rep)}
+                              className="p-1.5 text-gray-500 hover:text-[#F47B20] hover:bg-orange-50 rounded-lg transition-colors"
+                              title="Revisar / Editar Valores"
+                            >
+                              <Edit2 size={16} />
+                            </button>
+                            <button
+                              onClick={() => handleDeleteRepasse(rep.id)}
+                              className="p-1.5 text-gray-500 hover:text-red-700 hover:bg-red-50 rounded-lg transition-colors"
+                              title="Excluir Repasse"
+                            >
+                              <Trash2 size={16} />
+                            </button>
+                            {rep.status !== 'Pago' && (
+                              <button
+                                onClick={() => marcarRepassePago(rep.id)}
+                                className="ml-1 text-xs bg-blue-50 text-blue-700 px-2.5 py-1.5 rounded-lg hover:bg-blue-100 font-semibold transition-colors"
+                              >
+                                Efetuar Repasse
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
-                    })
-                  )}
+                  })}
                 </tbody>
               </table>
-            ) : null}
+            </div>
           </div>
-        </div>
-      )}
+        )
+      ) : null}
 
       {/* Modal de Edição de Cobrança */}
       {editingCobranca && (

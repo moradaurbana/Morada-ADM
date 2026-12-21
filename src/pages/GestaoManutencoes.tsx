@@ -3,6 +3,7 @@ import { collection, getDocs, addDoc, updateDoc, doc, deleteDoc } from 'firebase
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { Plus } from 'lucide-react';
 import { Chamado, Prestador, OrdemServico, Orcamento } from '../types/manutencao';
+import { PageHeader, SkeletonCards, SkeletonTable } from '../components/ui';
 
 import DashboardManutencao from '../components/Manutencoes/DashboardManutencao';
 import ChamadosTab from '../components/Manutencoes/ChamadosTab';
@@ -169,58 +170,68 @@ export default function GestaoManutencoes() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
-        <div>
-          <h1 className="text-2xl font-bold text-[#1E2732]">Serviços e Reparos</h1>
-          <p className="text-gray-500">Controle integrado de serviços, chamados e ordens de serviço</p>
-        </div>
-        <div className="flex gap-2">
-          {activeTab === 'chamados' && (
-            <button onClick={() => { setEditingChamado(null); setIsAddChamadoModalOpen(true); }} className="bg-[#F47B20] text-white px-4 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors flex items-center gap-2 font-medium">
-              <Plus size={18} /> Novo Chamado
-            </button>
-          )}
-          {activeTab === 'prestadores' && (
-            <button onClick={() => { setEditingPrestador(null); setIsAddPrestadorModalOpen(true); }} className="bg-[#F47B20] text-white px-4 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors flex items-center gap-2 font-medium">
-              <Plus size={18} /> Novo Prestador
-            </button>
-          )}
-        </div>
-      </div>
+      <PageHeader
+        title="Serviços e Reparos"
+        subtitle="Controle integrado de serviços, chamados e ordens de serviço"
+        count={activeTab === 'chamados' ? chamados.length : activeTab === 'prestadores' ? prestadores.length : undefined}
+        countLabel={activeTab === 'chamados' ? 'chamados' : activeTab === 'prestadores' ? 'prestadores' : undefined}
+        actions={
+          <>
+            {activeTab === 'chamados' && (
+              <button
+                onClick={() => { setEditingChamado(null); setIsAddChamadoModalOpen(true); }}
+                className="bg-[#F47B20] text-white px-4 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors flex items-center gap-2 text-sm font-semibold whitespace-nowrap shrink-0"
+              >
+                <Plus size={16} /> Novo Chamado
+              </button>
+            )}
+            {activeTab === 'prestadores' && (
+              <button
+                onClick={() => { setEditingPrestador(null); setIsAddPrestadorModalOpen(true); }}
+                className="bg-[#F47B20] text-white px-4 py-2 rounded-lg hover:bg-[#d96a1b] transition-colors flex items-center gap-2 text-sm font-semibold whitespace-nowrap shrink-0"
+              >
+                <Plus size={16} /> Novo Prestador
+              </button>
+            )}
+          </>
+        }
+      />
 
-      <div className="flex gap-4 border-b border-gray-200 overflow-x-auto">
-        <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative whitespace-nowrap ${activeTab === 'dashboard' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('dashboard')}
-        >
-          Visão Geral
-          {activeTab === 'dashboard' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
-        </button>
-        <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative whitespace-nowrap ${activeTab === 'chamados' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('chamados')}
-        >
-          Chamados
-          {activeTab === 'chamados' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
-        </button>
-        <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative whitespace-nowrap ${activeTab === 'prestadores' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('prestadores')}
-        >
-          Prestadores
-          {activeTab === 'prestadores' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
-        </button>
-        <button
-          className={`pb-3 px-2 font-medium text-sm transition-colors relative whitespace-nowrap ${activeTab === 'relatorios' ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-700'}`}
-          onClick={() => setActiveTab('relatorios')}
-        >
-          Relatórios
-          {activeTab === 'relatorios' && <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />}
-        </button>
+      <div className="flex gap-1 border-b border-gray-200 overflow-x-auto">
+        {([
+          { id: 'dashboard', label: 'Visão Geral' },
+          { id: 'chamados', label: 'Chamados', count: chamados.length },
+          { id: 'prestadores', label: 'Prestadores', count: prestadores.length },
+          { id: 'relatorios', label: 'Relatórios' },
+        ] as const).map(tab => (
+          <button
+            key={tab.id}
+            className={`pb-3 px-3 font-medium text-sm transition-colors relative whitespace-nowrap shrink-0 flex items-center gap-1.5 ${
+              activeTab === tab.id ? 'text-[#F47B20]' : 'text-gray-500 hover:text-gray-800'
+            }`}
+            onClick={() => setActiveTab(tab.id)}
+          >
+            {tab.label}
+            {'count' in tab && (
+              <span className={`text-xs tabular-nums ${activeTab === tab.id ? 'text-[#F47B20]' : 'text-gray-400'}`}>
+                ({tab.count})
+              </span>
+            )}
+            {activeTab === tab.id && (
+              <div className="absolute bottom-0 left-0 right-0 h-0.5 bg-[#F47B20] rounded-t-full" />
+            )}
+          </button>
+        ))}
       </div>
 
       {loading ? (
-        <div className="text-center py-10 text-gray-500 font-medium animate-pulse">Carregando dados...</div>
+        <div className="mt-4">
+          {activeTab === 'chamados' || activeTab === 'prestadores' ? (
+            <SkeletonTable rows={6} cols={5} />
+          ) : (
+            <SkeletonCards count={4} />
+          )}
+        </div>
       ) : (
         <div className="mt-4">
           {activeTab === 'dashboard' && <DashboardManutencao chamados={chamados} prestadores={prestadores} />}
