@@ -16,6 +16,7 @@ import Manutencao from './pages/Manutencao';
 import GestaoManutencoes from './pages/GestaoManutencoes';
 import Alertas from './pages/Alertas';
 import RotinaFinanceira from './pages/RotinaFinanceira';
+import Intermediacoes from './pages/Intermediacoes';
 
 const ProtectedRoute = ({ children }: { children: React.ReactNode }) => {
   const { user, loading } = useAuth();
@@ -53,6 +54,7 @@ function AppRoutes() {
         <Route path="manutencao" element={<Manutencao />} />
         <Route path="gestao-manutencoes" element={<GestaoManutencoes />} />
         <Route path="alertas" element={<Alertas />} />
+        <Route path="intermediacoes" element={<Intermediacoes />} />
       </Route>
     </Routes>
   );

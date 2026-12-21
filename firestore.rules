@@ -118,5 +118,11 @@ service cloud.firestore {
       allow read: if isAuthenticated();
       allow write: if isOperadorOrAdmin();
     }
+
+    // Transações de Intermediação (Vendas e Locações sem Administração)
+    match /transacoes_intermediacao/{docId} {
+      allow read: if isAuthenticated();
+      allow write: if isOperadorOrAdmin();
+    }
   }
 }

@@ -12,6 +12,8 @@ import EnviarWhatsappCobrancaModal from '../components/EnviarWhatsappCobrancaMod
 import EnviarWhatsappRepasseModal from '../components/EnviarWhatsappRepasseModal';
 import { useForm } from 'react-hook-form';
 
+export type NaturezaDimobItem = 'comissao' | 'irrf_retido' | 'rendimento_bruto' | 'encargo_neutro';
+
 export interface ItemAdicional {
   id: string;
   descricao: string;
@@ -20,6 +22,7 @@ export interface ItemAdicional {
   fazParteCondominio?: boolean;
   natureza?: 'credito' | 'debito';
   paraDimob?: boolean;
+  naturezaDimob?: NaturezaDimobItem;
 }
 
 export interface CompensacaoCaucao {
@@ -671,11 +674,13 @@ export default function Financeiro() {
     });
 
     // Se houver compensação, evitar que itens adicionais de multa dupliquem o repasse
-    const itensLimpos = (rep.itensAdicionais || []).map(i => {
-      if (hasCompensacao && i.id?.startsWith('multa_caucao_')) {
-        return { ...i, tipo: 'nenhum' as const };
+    // Garante id único para itens legados/complementares sem id (evita colisão em key/id/htmlFor no checkbox DIMOB)
+    const itensLimpos = (rep.itensAdicionais || []).map((i, idx) => {
+      const withId = i.id ? i : { ...i, id: `legacy_${rep.id}_${idx}` };
+      if (hasCompensacao && withId.id.startsWith('multa_caucao_')) {
+        return { ...withId, tipo: 'nenhum' as const };
       }
-      return i;
+      return withId;
     });
 
     setEditingItensRepasse(itensLimpos);
@@ -1581,81 +1586,135 @@ export default function Financeiro() {
                       <Plus size={12} /> Adicionar
                     </button>
                   </div>
-                  {editingItensRepasse.map((item, index) => (
-                    <div key={item.id} className="flex gap-2 mb-2 items-start">
-                      <input 
-                        type="text" 
-                        placeholder="Descrição" 
-                        value={item.descricao}
-                        onChange={(e) => {
-                          const newItens = [...editingItensRepasse];
-                          newItens[index].descricao = e.target.value;
-                          setEditingItensRepasse(newItens);
-                        }}
-                        className="flex-1 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-                      />
-                      <input 
-                        type="number" 
-                        step="0.01"
-                        placeholder="Valor" 
-                        value={item.valor}
-                        onChange={(e) => {
-                          const newItens = [...editingItensRepasse];
-                          newItens[index].valor = Number(e.target.value);
-                          setEditingItensRepasse(newItens);
-                        }}
-                        className="w-24 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-                      />
-                      <select
-                        value={item.tipo}
-                        onChange={(e) => {
-                          const newItens = [...editingItensRepasse];
-                          newItens[index].tipo = e.target.value as any;
-                          setEditingItensRepasse(newItens);
-                        }}
-                        className="w-44 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-                      >
-                        <option value="acrescimo">+ Crédito / Acréscimo</option>
-                        <option value="desconto">- Débito / Desconto</option>
-                        <option value="nenhum">Nenhum (Informativo)</option>
-                      </select>
-                      <div className="flex items-center gap-1 h-10 px-2 border border-gray-300 rounded-lg bg-gray-50 flex-shrink-0">
-                        <input 
-                          type="checkbox" 
-                          id={`condo-${item.id}`}
-                          checked={item.fazParteCondominio || false}
-                          onChange={(e) => {
-                            const newItens = [...editingItensRepasse];
-                            newItens[index].fazParteCondominio = e.target.checked;
-                            setEditingItensRepasse(newItens);
-                          }}
-                          className="rounded text-[#F47B20] focus:ring-[#F47B20]"
-                        />
-                        <label htmlFor={`condo-${item.id}`} className="text-[10px] leading-tight text-gray-600 font-medium">Boleto Cond.</label>
+                  {editingItensRepasse.map((item, index) => {
+                    const itemKey = item.id || `rep-item-${index}`;
+                    const isIrrfDesc = /\birrf\b|imposto\s+de\s+renda/i.test(item.descricao || '');
+                    const isLegadoIrrfPendente = Boolean(item.paraDimob && !item.naturezaDimob && isIrrfDesc);
+
+                    return (
+                      <div key={itemKey} className="mb-2.5 space-y-1.5">
+                        <div className="flex gap-2 items-start">
+                          <input 
+                            type="text" 
+                            placeholder="Descrição" 
+                            value={item.descricao}
+                            onChange={(e) => {
+                              const newItens = [...editingItensRepasse];
+                              newItens[index].descricao = e.target.value;
+                              setEditingItensRepasse(newItens);
+                            }}
+                            className="flex-1 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                          />
+                          <input 
+                            type="number" 
+                            step="0.01"
+                            placeholder="Valor" 
+                            value={item.valor}
+                            onChange={(e) => {
+                              const newItens = [...editingItensRepasse];
+                              newItens[index].valor = Number(e.target.value);
+                              setEditingItensRepasse(newItens);
+                            }}
+                            className="w-24 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                          />
+                          <select
+                            value={item.tipo}
+                            onChange={(e) => {
+                              const newItens = [...editingItensRepasse];
+                              newItens[index].tipo = e.target.value as any;
+                              setEditingItensRepasse(newItens);
+                            }}
+                            className="w-44 p-2 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                          >
+                            <option value="acrescimo">+ Crédito / Acréscimo</option>
+                            <option value="desconto">- Débito / Desconto</option>
+                            <option value="nenhum">Nenhum (Informativo)</option>
+                          </select>
+                          <div className="flex items-center gap-1 h-10 px-2 border border-gray-300 rounded-lg bg-gray-50 flex-shrink-0">
+                            <input 
+                              type="checkbox" 
+                              id={`condo-${itemKey}`}
+                              checked={item.fazParteCondominio || false}
+                              onChange={(e) => {
+                                const newItens = [...editingItensRepasse];
+                                newItens[index].fazParteCondominio = e.target.checked;
+                                setEditingItensRepasse(newItens);
+                              }}
+                              className="rounded text-[#F47B20] focus:ring-[#F47B20]"
+                            />
+                            <label htmlFor={`condo-${itemKey}`} className="text-[10px] leading-tight text-gray-600 font-medium">Boleto Cond.</label>
+                          </div>
+                          <div className="flex items-center gap-1 h-10 px-2 border border-orange-200 rounded-lg bg-orange-50/70 flex-shrink-0" title="Incluir e classificar este valor para o relatório DIMOB">
+                            <input 
+                              type="checkbox" 
+                              id={`dimob-${itemKey}`}
+                              checked={item.paraDimob || false}
+                              onChange={(e) => {
+                                const newItens = [...editingItensRepasse];
+                                const checked = e.target.checked;
+                                newItens[index] = { ...newItens[index], paraDimob: checked };
+                                if (checked && !newItens[index].naturezaDimob) {
+                                  newItens[index].naturezaDimob = isIrrfDesc ? 'irrf_retido' : 'comissao';
+                                } else if (!checked) {
+                                  delete newItens[index].naturezaDimob;
+                                }
+                                setEditingItensRepasse(newItens);
+                              }}
+                              className="rounded text-[#F47B20] focus:ring-[#F47B20]"
+                            />
+                            <label htmlFor={`dimob-${itemKey}`} className="text-[10px] leading-tight text-orange-800 font-bold">DIMOB</label>
+                          </div>
+                          <button 
+                            type="button" 
+                            onClick={() => setEditingItensRepasse(editingItensRepasse.filter((_, i) => i !== index))}
+                            className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
+                          >
+                            <Trash2 size={16} />
+                          </button>
+                        </div>
+
+                        {item.paraDimob && (
+                          <div className={`flex flex-wrap items-center gap-2 px-2.5 py-1.5 rounded-lg border text-xs ${
+                            isLegadoIrrfPendente
+                              ? 'bg-amber-50 border-amber-300 text-amber-900'
+                              : 'bg-orange-50/50 border-orange-200/80 text-gray-700'
+                          }`}>
+                            <label htmlFor={`nat-dimob-${itemKey}`} className="text-[11px] font-semibold text-orange-900 whitespace-nowrap">
+                              Natureza fiscal DIMOB:
+                            </label>
+                            <select
+                              id={`nat-dimob-${itemKey}`}
+                              value={item.naturezaDimob || (isLegadoIrrfPendente ? '' : 'comissao')}
+                              onChange={(e) => {
+                                const newItens = [...editingItensRepasse];
+                                const val = e.target.value as NaturezaDimobItem | '';
+                                if (val) {
+                                  newItens[index] = { ...newItens[index], naturezaDimob: val };
+                                } else {
+                                  delete newItens[index].naturezaDimob;
+                                }
+                                setEditingItensRepasse(newItens);
+                              }}
+                              className="px-2 py-1 border border-orange-200 rounded-md bg-white text-xs text-gray-800 focus:ring-2 focus:ring-[#F47B20] outline-none"
+                            >
+                              {isLegadoIrrfPendente && (
+                                <option value="">Pendente de classificação (selecione...)</option>
+                              )}
+                              <option value="comissao">Comissão / Taxa da Imobiliária</option>
+                              <option value="irrf_retido">IRRF Retido na Fonte (não soma comissão)</option>
+                              <option value="rendimento_bruto">Rendimento Bruto (Locador)</option>
+                              <option value="encargo_neutro">Encargo Neutro (não computar na DIMOB)</option>
+                            </select>
+                            {isLegadoIrrfPendente && (
+                              <span className="text-[11px] font-medium text-amber-800">
+                                Item legado com descrição de IRRF: confirme como &quot;IRRF Retido na Fonte&quot;.
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
-                      <div className="flex items-center gap-1 h-10 px-2 border border-orange-200 rounded-lg bg-orange-50/70 flex-shrink-0" title="Atribuir este valor como comissão/taxa para o relatório DIMOB">
-                        <input 
-                          type="checkbox" 
-                          id={`dimob-${item.id}`}
-                          checked={item.paraDimob || false}
-                          onChange={(e) => {
-                            const newItens = [...editingItensRepasse];
-                            newItens[index].paraDimob = e.target.checked;
-                            setEditingItensRepasse(newItens);
-                          }}
-                          className="rounded text-[#F47B20] focus:ring-[#F47B20]"
-                        />
-                        <label htmlFor={`dimob-${item.id}`} className="text-[10px] leading-tight text-orange-800 font-bold">DIMOB</label>
-                      </div>
-                      <button 
-                        type="button" 
-                        onClick={() => setEditingItensRepasse(editingItensRepasse.filter((_, i) => i !== index))}
-                        className="p-2 text-red-500 hover:bg-red-50 rounded-lg"
-                      >
-                        <Trash2 size={16} />
-                      </button>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {/* RESUMO EM TEMPO REAL DO VALOR LÍQUIDO DO REPASSE */}

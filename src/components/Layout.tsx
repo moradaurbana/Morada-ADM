@@ -15,7 +15,8 @@ import {
   Settings,
   Bell,
   Wrench,
-  CalendarCheck
+  CalendarCheck,
+  Briefcase
 } from 'lucide-react';
 import { cn } from '../lib/utils';
 import EvolutionStatusWidget from './EvolutionStatusWidget';
@@ -52,6 +53,7 @@ export default function Layout() {
     { to: '/gestao-manutencoes', icon: Wrench, label: 'Serviços / Reparos' },
     { to: '/alertas', icon: Bell, label: 'Gestão de Alertas' },
     { to: '/relatorios', icon: PieChart, label: 'Relatórios (IR)' },
+    { to: '/intermediacoes', icon: Briefcase, label: 'Intermediações (Vendas)' },
     { to: '/manutencao', icon: Settings, label: 'Manutenção' },
   ];
 
