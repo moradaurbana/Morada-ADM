@@ -62,7 +62,7 @@ export default function Layout() {
   const currentNav = navItems.find(item => item.to === location.pathname);
 
   return (
-    <div className="min-h-screen bg-[#f5f5f5] flex">
+    <div className="h-screen supports-[height:100dvh]:h-dvh overflow-hidden bg-[#f5f5f5] flex">
       {/* Sidebar */}
       <aside className={cn(
         "fixed lg:static inset-y-0 left-0 z-40 w-64 bg-[#1E2732] text-white transition-transform duration-300 ease-in-out transform",
@@ -88,7 +88,7 @@ export default function Layout() {
             </div>
           </div>
 
-          <nav className="flex-1 py-6 px-4 space-y-2 overflow-y-auto">
+          <nav className="flex-1 py-6 px-4 space-y-2 overflow-y-auto custom-scrollbar">
             {navItems.map((item) => (
               <NavLink
                 key={item.to}
@@ -159,7 +159,7 @@ export default function Layout() {
           </div>
         </header>
 
-        <div className="flex-1 overflow-y-auto p-4 lg:p-8 flex flex-col">
+        <div id="main-scroll-container" className="flex-1 overflow-y-auto p-4 lg:p-8 flex flex-col custom-scrollbar">
           <Outlet />
         </div>
       </main>
