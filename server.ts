@@ -296,6 +296,8 @@ function sanitizePdfFileName(name: string, fallback: string): string {
 
 const ALLOWED_ATTACHMENT_MIMES: Record<string, { mediatype: 'document' | 'image'; ext: string }> = {
   'application/pdf': { mediatype: 'document', ext: '.pdf' },
+  'application/xml': { mediatype: 'document', ext: '.xml' },
+  'text/xml': { mediatype: 'document', ext: '.xml' },
   'image/png': { mediatype: 'image', ext: '.png' },
   'image/jpeg': { mediatype: 'image', ext: '.jpg' },
   'image/jpg': { mediatype: 'image', ext: '.jpg' },
@@ -303,11 +305,30 @@ const ALLOWED_ATTACHMENT_MIMES: Record<string, { mediatype: 'document' | 'image'
 };
 
 function resolveAttachmentMeta(mimeType: string, fileName: string, fallbackBase: string) {
-  const normalizedMime = String(mimeType || '').toLowerCase().trim();
+  let normalizedMime = String(mimeType || '').toLowerCase().trim();
+  const rawNameLower = String(fileName || '').toLowerCase().trim();
+
+  if (
+    (!normalizedMime || normalizedMime === 'application/octet-stream') &&
+    rawNameLower.endsWith('.xml')
+  ) {
+    normalizedMime = 'application/xml';
+  } else if (
+    (!normalizedMime || normalizedMime === 'application/octet-stream') &&
+    rawNameLower.endsWith('.pdf')
+  ) {
+    normalizedMime = 'application/pdf';
+  }
+
   const mapped = ALLOWED_ATTACHMENT_MIMES[normalizedMime];
   if (!mapped) return null;
 
-  const mimetype = normalizedMime === 'image/jpg' ? 'image/jpeg' : normalizedMime;
+  const mimetype =
+    normalizedMime === 'image/jpg'
+      ? 'image/jpeg'
+      : normalizedMime === 'text/xml'
+      ? 'application/xml'
+      : normalizedMime;
   const cleanName = String(fileName || `${fallbackBase}${mapped.ext}`)
     .replace(/[\\/:*?"<>|]/g, '_')
     .replace(/\.\./g, '_')
@@ -321,6 +342,38 @@ function resolveAttachmentMeta(mimeType: string, fileName: string, fallbackBase:
     fileName: hasExt ? safeName : `${safeName}${mapped.ext}`,
   };
 }
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function buildEmailHtml(plainText: string, subject: string): string {
+  const safeSubject = escapeHtml(subject);
+  const safeBody = escapeHtml(plainText).replace(/\r?\n/g, '<br />');
+  return [
+    '<!DOCTYPE html>',
+    '<html lang="pt-BR"><head><meta charset="utf-8" /></head>',
+    '<body style="margin:0;padding:24px;background:#f4f4f9;font-family:Arial,Helvetica,sans-serif;color:#1e2732;">',
+    '<div style="max-width:600px;margin:0 auto;background:#ffffff;border:1px solid #e5e7eb;border-radius:12px;overflow:hidden;">',
+    '<div style="background:#1e2732;padding:18px 24px;border-bottom:3px solid #f47b20;">',
+    '<div style="color:#ffffff;font-size:16px;font-weight:700;letter-spacing:0.3px;">Morada Urbana</div>',
+    `<div style="color:#d1d5db;font-size:12px;margin-top:2px;">${safeSubject}</div>`,
+    '</div>',
+    `<div style="padding:24px;font-size:14px;line-height:1.6;color:#1e2732;">${safeBody}</div>`,
+    '<div style="padding:14px 24px;background:#f9fafb;border-top:1px solid #e5e7eb;font-size:11px;color:#6b7280;">',
+    'Morada Urbana Consultoria Imobiliária • www.moradaurbana.com.br',
+    '</div>',
+    '</div>',
+    '</body></html>',
+  ].join('');
+}
+
+const MAX_EMAIL_TOTAL_BYTES = 15 * 1024 * 1024;
 
 async function startServer() {
   const app = express();
@@ -703,8 +756,8 @@ async function startServer() {
         return res.status(400).json({ error: 'Número de WhatsApp inválido. Informe DDD + número (ex: 11999999999).' });
       }
 
-      if (!Array.isArray(attachments) || attachments.length === 0 || attachments.length > 4) {
-        return res.status(400).json({ error: 'Selecione entre 1 e 4 documentos para enviar.' });
+      if (!Array.isArray(attachments) || attachments.length === 0 || attachments.length > 6) {
+        return res.status(400).json({ error: 'Selecione entre 1 e 6 documentos para enviar.' });
       }
 
       const preparedAttachments: Array<{
@@ -723,7 +776,7 @@ async function startServer() {
         }
         const meta = resolveAttachmentMeta(item.mimeType, item.fileName, `Comprovante_${i + 1}`);
         if (!meta) {
-          return res.status(400).json({ error: `Formato não suportado em "${item.fileName || `Anexo ${i + 1}`}". Use PDF, PNG, JPG ou WEBP.` });
+          return res.status(400).json({ error: `Formato não suportado em "${item.fileName || `Anexo ${i + 1}`}". Use PDF, XML, PNG, JPG ou WEBP.` });
         }
         preparedAttachments.push({
           id: String(item.id || `anexo_${i + 1}`),
@@ -774,6 +827,9 @@ async function startServer() {
         comprovante_repasse: '🏦 Comprovante de transferência do repasse em anexo.',
         comprovante_condominio: '🏢 Comprovante de pagamento do condomínio em anexo.',
         comprovante_iptu: '🏛️ Comprovante de pagamento do IPTU em anexo.',
+        nota_fiscal_pdf: '🧾 Nota fiscal (PDF) em anexo.',
+        nota_fiscal_xml: '🧾 Nota fiscal (XML) em anexo.',
+        nota_fiscal: '🧾 Nota fiscal em anexo.',
       };
 
       // 2. Enviar cada anexo em sequência
@@ -957,6 +1013,136 @@ async function startServer() {
     } catch (error) {
       console.error('Erro ao enviar email:', error);
       return res.status(500).json({ error: 'Falha ao enviar email' });
+    }
+  });
+
+  // Consulta status de configuração do SMTP (sem expor credenciais)
+  app.get('/api/email/status', requireOperadorOrAdmin, (_req, res) => {
+    const configured = isSmtpConfigured();
+    return res.json({
+      configured,
+      user: configured ? String(process.env.SMTP_USER || '').trim() : '',
+      allowedDomainsRestricted: getAllowedEmailDomains().length > 0,
+      message: configured
+        ? 'Servidor de e-mail configurado.'
+        : 'Configure SMTP_HOST, SMTP_USER e SMTP_PASS no arquivo .env do servidor.',
+    });
+  });
+
+  // Envio de documentos (Prestação, Boleto, Comprovantes, NF PDF/XML) por e-mail
+  app.post('/api/email/send-documentos', requireOperadorOrAdmin, async (req, res) => {
+    try {
+      if (!isSmtpConfigured()) {
+        return res.status(503).json({
+          error: 'Configurações de SMTP ausentes no servidor (SMTP_HOST, SMTP_USER e SMTP_PASS).',
+        });
+      }
+
+      const rawTo = req.body?.to;
+      const rawSubject = req.body?.subject;
+      const rawMessage = req.body?.message;
+      const attachments = req.body?.attachments;
+
+      if (typeof rawTo !== 'string' || typeof rawSubject !== 'string' || typeof rawMessage !== 'string') {
+        return res.status(400).json({ error: 'E-mail do destinatário, assunto e mensagem são obrigatórios.' });
+      }
+
+      const to = rawTo.trim().toLowerCase();
+      const subject = rawSubject.replace(/[\r\n]+/g, ' ').trim();
+      const message = rawMessage.trim();
+
+      if (!to || to.length > 254 || !EMAIL_SINGLE_REGEX.test(to)) {
+        return res.status(400).json({ error: 'Endereço de e-mail do destinatário inválido.' });
+      }
+
+      const allowedDomains = getAllowedEmailDomains();
+      if (allowedDomains.length > 0) {
+        const recipientDomain = to.split('@')[1] || '';
+        if (!allowedDomains.includes(recipientDomain)) {
+          return res.status(403).json({
+            error: 'Domínio de destinatário não autorizado para envio SMTP.',
+          });
+        }
+      }
+
+      if (!subject || subject.length > 200) {
+        return res.status(400).json({ error: 'Assunto inválido (máx. 200 caracteres).' });
+      }
+      if (!message || message.length > 20000) {
+        return res.status(400).json({ error: 'Mensagem inválida (máx. 20.000 caracteres).' });
+      }
+
+      if (!Array.isArray(attachments) || attachments.length === 0 || attachments.length > 6) {
+        return res.status(400).json({ error: 'Selecione entre 1 e 6 documentos para enviar por e-mail.' });
+      }
+
+      const mailAttachments: Array<{
+        filename: string;
+        content: Buffer;
+        contentType: string;
+      }> = [];
+      const filesSent: string[] = [];
+      const idsSent: string[] = [];
+      let totalBytes = 0;
+
+      for (let i = 0; i < attachments.length; i++) {
+        const item = attachments[i];
+        if (!item || typeof item.base64 !== 'string' || !item.base64.trim()) {
+          return res.status(400).json({ error: `Arquivo ausente para "${item?.label || `Anexo ${i + 1}`}".` });
+        }
+
+        const meta = resolveAttachmentMeta(item.mimeType, item.fileName, `Documento_${i + 1}`);
+        if (!meta) {
+          return res.status(400).json({
+            error: `Formato não suportado em "${item.fileName || `Anexo ${i + 1}`}". Use PDF, XML, PNG, JPG ou WEBP.`,
+          });
+        }
+
+        const cleanBase64 = stripBase64Prefix(item.base64);
+        const content = Buffer.from(cleanBase64, 'base64');
+        if (content.length === 0) {
+          return res.status(400).json({ error: `Arquivo inválido ou vazio: "${meta.fileName}".` });
+        }
+
+        totalBytes += content.length;
+        if (totalBytes > MAX_EMAIL_TOTAL_BYTES) {
+          return res.status(400).json({
+            error: 'O tamanho total dos anexos excede o limite de 15 MB para envio por e-mail.',
+          });
+        }
+
+        mailAttachments.push({
+          filename: meta.fileName,
+          content,
+          contentType: meta.mimetype,
+        });
+        filesSent.push(meta.fileName);
+        idsSent.push(String(item.id || `anexo_${i + 1}`));
+      }
+
+      const replyToAddress = (process.env.NOTIFICATION_EMAIL || process.env.SMTP_USER || '').trim();
+      await transporter.sendMail({
+        from: `"Morada Urbana" <${process.env.SMTP_USER}>`,
+        ...(replyToAddress && EMAIL_SINGLE_REGEX.test(replyToAddress.toLowerCase())
+          ? { replyTo: replyToAddress }
+          : {}),
+        to,
+        subject,
+        text: message,
+        html: buildEmailHtml(message, subject),
+        attachments: mailAttachments,
+      });
+
+      return res.json({
+        success: true,
+        email: to,
+        filesSent,
+        idsSent,
+        sentAt: new Date().toISOString(),
+      });
+    } catch (error) {
+      console.error('Erro ao enviar documentos por e-mail:', error);
+      return res.status(500).json({ error: 'Falha ao enviar o e-mail. Verifique as configurações SMTP do servidor.' });
     }
   });
 

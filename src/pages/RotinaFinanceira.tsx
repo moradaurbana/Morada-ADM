@@ -29,6 +29,7 @@ import {
   Home,
   LayoutGrid,
   List,
+  Mail,
   MessageCircle,
   RefreshCw,
   Search,
@@ -165,29 +166,38 @@ type MainTab = 'rotina' | 'logs';
 type LogScope = 'competencia' | 'todos';
 type LogStatusFilter = 'todos' | 'sucesso' | 'falha';
 type LogTipoFilter = 'todos' | 'inquilino' | 'proprietario' | 'admin';
+type LogCanalFilter = 'todos' | 'whatsapp' | 'email';
 
 const PASSO_SHORT_HEADER: Record<string, string> = {
   passo1_prestacao_inquilino: 'Pr.',
   passo2_boleto_inquilino: 'Bol.',
-  passo3_enviar_whats_inquilino: 'WA',
+  passo3_enviar_whats_inquilino: 'Env.',
   passo4_identificar_pagamento: 'Pgto',
   passo5_pagar_condominio_iptu: 'C/I',
   passo7_prestacao_proprietario: 'Pr.',
   passo8_repasse_proprietario: 'Rep.',
-  passo9_enviar_whats_proprietario: 'WA',
+  passo9_enviar_whats_proprietario: 'Env.',
 };
 
 const VIEW_MODE_STORAGE_KEY = 'rotina_financeira_view_mode';
 
 interface WhatsappAuditLog {
   id: string;
-  tipo: 'whatsapp_cobranca_inquilino' | 'whatsapp_repasse_proprietario' | 'whatsapp_alerta_admin' | string;
+  tipo:
+    | 'whatsapp_cobranca_inquilino'
+    | 'whatsapp_repasse_proprietario'
+    | 'whatsapp_alerta_admin'
+    | 'email_cobranca_inquilino'
+    | 'email_repasse_proprietario'
+    | string;
+  canal?: 'whatsapp' | 'email' | string;
   status?: 'sucesso' | 'parcial' | 'erro';
   contratoId?: string;
   contratoCodigo?: string;
   mesReferencia?: string;
   destinatarioNome?: string;
   destinatarioNumero?: string;
+  destinatarioEmail?: string;
   arquivosEnviados?: string[];
   erroMensagem?: string;
   enviadoEm?: string;
@@ -231,6 +241,7 @@ export default function RotinaFinanceira() {
   const [logScope, setLogScope] = useState<LogScope>('competencia');
   const [logStatusFilter, setLogStatusFilter] = useState<LogStatusFilter>('todos');
   const [logTipoFilter, setLogTipoFilter] = useState<LogTipoFilter>('todos');
+  const [logCanalFilter, setLogCanalFilter] = useState<LogCanalFilter>('todos');
   const [logSearch, setLogSearch] = useState('');
   const logSectionRef = useRef<HTMLElement | null>(null);
 
@@ -286,7 +297,7 @@ export default function RotinaFinanceira() {
       if (cob.boletoAnexadoNome) {
         auto.passo2_boleto_inquilino = true;
       }
-      if (cob.whatsappEnviado) {
+      if (cob.whatsappEnviado || cob.emailEnviado) {
         auto.passo1_prestacao_inquilino = true;
         auto.passo3_enviar_whats_inquilino = true;
         if (cob.boletoAnexadoNome) {
@@ -300,7 +311,7 @@ export default function RotinaFinanceira() {
         auto.passo7_prestacao_proprietario = true;
         auto.passo8_repasse_proprietario = true;
       }
-      if (rep.whatsappEnviado) {
+      if (rep.whatsappEnviado || rep.emailEnviado) {
         auto.passo1_prestacao_inquilino = true;
         auto.passo4_identificar_pagamento = true;
         auto.passo5_pagar_condominio_iptu = true;
@@ -449,7 +460,9 @@ export default function RotinaFinanceira() {
             item =>
               item.tipo === 'whatsapp_cobranca_inquilino' ||
               item.tipo === 'whatsapp_repasse_proprietario' ||
-              item.tipo === 'whatsapp_alerta_admin'
+              item.tipo === 'whatsapp_alerta_admin' ||
+              item.tipo === 'email_cobranca_inquilino' ||
+              item.tipo === 'email_repasse_proprietario'
           );
         setWhatsappLogs(logsData);
       } catch (logErr) {
@@ -708,14 +721,28 @@ export default function RotinaFinanceira() {
         return false;
       }
 
+      const resolvedCanal: 'whatsapp' | 'email' =
+        log.canal === 'email' || log.tipo.startsWith('email_') ? 'email' : 'whatsapp';
+      if (logCanalFilter !== 'todos' && resolvedCanal !== logCanalFilter) {
+        return false;
+      }
+
       const resolvedStatus = log.status || 'sucesso';
       if (logStatusFilter === 'sucesso' && resolvedStatus !== 'sucesso') return false;
       if (logStatusFilter === 'falha' && resolvedStatus === 'sucesso') return false;
 
-      if (logTipoFilter === 'inquilino' && log.tipo !== 'whatsapp_cobranca_inquilino') {
+      if (
+        logTipoFilter === 'inquilino' &&
+        log.tipo !== 'whatsapp_cobranca_inquilino' &&
+        log.tipo !== 'email_cobranca_inquilino'
+      ) {
         return false;
       }
-      if (logTipoFilter === 'proprietario' && log.tipo !== 'whatsapp_repasse_proprietario') {
+      if (
+        logTipoFilter === 'proprietario' &&
+        log.tipo !== 'whatsapp_repasse_proprietario' &&
+        log.tipo !== 'email_repasse_proprietario'
+      ) {
         return false;
       }
       if (logTipoFilter === 'admin' && log.tipo !== 'whatsapp_alerta_admin') {
@@ -727,10 +754,19 @@ export default function RotinaFinanceira() {
         log.contratoCodigo ||
         (log.contratoId ? contratosById[log.contratoId]?.codigo : '') ||
         '';
-      const haystack = `${log.destinatarioNome || ''} ${log.destinatarioNumero || ''} ${codigo} ${log.mesReferencia || ''} ${(log.arquivosEnviados || []).join(' ')} ${log.enviadoPor || ''} ${log.erroMensagem || ''}`.toLowerCase();
+      const haystack = `${resolvedCanal} ${log.destinatarioNome || ''} ${log.destinatarioNumero || ''} ${log.destinatarioEmail || ''} ${codigo} ${log.mesReferencia || ''} ${(log.arquivosEnviados || []).join(' ')} ${log.enviadoPor || ''} ${log.erroMensagem || ''}`.toLowerCase();
       return haystack.includes(logSearch.toLowerCase());
     });
-  }, [whatsappLogs, logScope, currentMesRef, logStatusFilter, logTipoFilter, logSearch, contratosById]);
+  }, [
+    whatsappLogs,
+    logScope,
+    currentMesRef,
+    logCanalFilter,
+    logStatusFilter,
+    logTipoFilter,
+    logSearch,
+    contratosById,
+  ]);
 
   const formatLogDateTime = (iso?: string) => {
     if (!iso) return { data: '—', hora: '—' };
@@ -898,7 +934,7 @@ export default function RotinaFinanceira() {
             )}
           >
             <History size={13} className={activeTab === 'logs' ? 'text-[#F47B20]' : 'text-gray-400'} />
-            <span>Log WhatsApp</span>
+            <span>Log de Envios</span>
             <span className="font-mono text-[11px] text-gray-500 tabular-nums">
               {logsCompetenciaCount}
             </span>
@@ -1614,10 +1650,10 @@ export default function RotinaFinanceira() {
               </div>
               <div>
                 <h2 className="text-sm font-bold text-[#1E2732]">
-                  Histórico de Mensagens via WhatsApp (Log de Auditoria)
+                  Histórico de Envios (WhatsApp e E-mail — Log de Auditoria)
                 </h2>
                 <p className="text-xs text-gray-500">
-                  Registro cronológico de envios para inquilinos e proprietários com data, hora, destinatário e status
+                  Registro cronológico de envios para inquilinos e proprietários com canal, data, hora, destinatário e status
                 </p>
               </div>
             </div>
@@ -1649,6 +1685,17 @@ export default function RotinaFinanceira() {
                   Todo o Histórico ({whatsappLogs.length})
                 </button>
               </div>
+
+              <select
+                value={logCanalFilter}
+                onChange={e => setLogCanalFilter(e.target.value as LogCanalFilter)}
+                aria-label="Filtrar por canal de envio"
+                className="px-2.5 py-1.5 text-xs font-medium bg-white border border-gray-200 rounded-lg text-[#1E2732] outline-none focus:ring-2 focus:ring-[#F47B20]"
+              >
+                <option value="todos">Todos os canais</option>
+                <option value="whatsapp">Somente WhatsApp</option>
+                <option value="email">Somente E-mail</option>
+              </select>
 
               <select
                 value={logTipoFilter}
@@ -1733,7 +1780,10 @@ export default function RotinaFinanceira() {
                 filteredLogs.map(log => {
                   const { data, hora } = formatLogDateTime(log.enviadoEm);
                   const resolvedStatus = log.status || 'sucesso';
-                  const isInquilino = log.tipo === 'whatsapp_cobranca_inquilino';
+                  const isEmail = log.canal === 'email' || log.tipo.startsWith('email_');
+                  const isInquilino =
+                    log.tipo === 'whatsapp_cobranca_inquilino' ||
+                    log.tipo === 'email_cobranca_inquilino';
                   const isAdmin = log.tipo === 'whatsapp_alerta_admin';
                   const codigoContrato =
                     log.contratoCodigo ||
@@ -1757,6 +1807,17 @@ export default function RotinaFinanceira() {
                           </span>
                           <span
                             className={cn(
+                              'inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded border',
+                              isEmail
+                                ? 'bg-sky-50 text-sky-700 border-sky-200'
+                                : 'bg-emerald-50 text-emerald-700 border-emerald-200'
+                            )}
+                          >
+                            {isEmail ? <Mail size={10} /> : <MessageCircle size={10} />}
+                            {isEmail ? 'E-mail' : 'WhatsApp'}
+                          </span>
+                          <span
+                            className={cn(
                               'text-[10px] font-semibold px-1.5 py-0.5 rounded border',
                               isInquilino
                                 ? 'bg-blue-50 text-blue-700 border-blue-200'
@@ -1769,7 +1830,9 @@ export default function RotinaFinanceira() {
                           </span>
                         </div>
                         <div className="text-[11px] text-gray-500 font-mono tabular-nums mt-0.5">
-                          {formatWhatsAppPhone(log.destinatarioNumero)}
+                          {isEmail
+                            ? log.destinatarioEmail || '—'
+                            : formatWhatsAppPhone(log.destinatarioNumero)}
                         </div>
                       </td>
 

@@ -7,6 +7,7 @@ import {
   Eye,
   FileText,
   Loader2,
+  Mail,
   MessageCircle,
   Paperclip,
   RefreshCw,
@@ -40,6 +41,16 @@ interface EvolutionStatus {
   instance?: string;
   message?: string;
 }
+
+interface EmailStatus {
+  loading: boolean;
+  configured: boolean;
+  user?: string;
+  allowedDomainsRestricted?: boolean;
+  message?: string;
+}
+
+type SendChannel = 'whatsapp' | 'email' | 'ambos';
 
 const MESES_PT: Record<string, string> = {
   '01': 'Janeiro',
@@ -131,9 +142,16 @@ export default function EnviarWhatsappCobrancaModal({
     connected: false,
     state: 'unknown',
   });
+  const [emailStatus, setEmailStatus] = useState<EmailStatus>({
+    loading: false,
+    configured: false,
+  });
 
+  const [sendChannel, setSendChannel] = useState<SendChannel>('whatsapp');
   const [destinatarioNome, setDestinatarioNome] = useState('');
   const [destinatarioNumero, setDestinatarioNumero] = useState('');
+  const [destinatarioEmail, setDestinatarioEmail] = useState('');
+  const [emailAssunto, setEmailAssunto] = useState('');
   const [mensagem, setMensagem] = useState('');
   const [mensagemEditadaManualmente, setMensagemEditadaManualmente] = useState(false);
 
@@ -151,7 +169,10 @@ export default function EnviarWhatsappCobrancaModal({
 
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{ filesSent: string[]; phone: string } | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{
+    filesSent: string[];
+    destinations: string[];
+  } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const previewSectionRef = useRef<HTMLDivElement | null>(null);
@@ -222,6 +243,57 @@ export default function EnviarWhatsappCobrancaModal({
     }
   };
 
+  const checkEmailStatus = async () => {
+    setEmailStatus(prev => ({ ...prev, loading: true }));
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        setEmailStatus({
+          loading: false,
+          configured: false,
+          message: 'Usuário não autenticado.',
+        });
+        return;
+      }
+
+      const resp = await fetch('/api/email/status', {
+        headers: {
+          Authorization: `Bearer ${token}`,
+        },
+      });
+      const rawText = await resp.text();
+      let data: any = null;
+      try {
+        data = JSON.parse(rawText);
+      } catch {
+        data = null;
+      }
+
+      if (!resp.ok || !data) {
+        setEmailStatus({
+          loading: false,
+          configured: false,
+          message: data?.error || `Falha ao consultar o servidor de e-mail (HTTP ${resp.status}).`,
+        });
+        return;
+      }
+
+      setEmailStatus({
+        loading: false,
+        configured: !!data.configured,
+        user: data.user,
+        allowedDomainsRestricted: !!data.allowedDomainsRestricted,
+        message: data.message,
+      });
+    } catch {
+      setEmailStatus({
+        loading: false,
+        configured: false,
+        message: 'Não foi possível verificar o status do e-mail (SMTP) no servidor.',
+      });
+    }
+  };
+
   const handleSelectBoletoFile = async (file: File | null) => {
     setErrorMsg(null);
     if (!file) {
@@ -259,9 +331,15 @@ export default function EnviarWhatsappCobrancaModal({
 
     const nomePadrao = (inquilino?.nomeFinanceiro || inquilino?.nome || '').trim();
     const numeroPadrao = (inquilino?.whatsappGrupo || inquilino?.whatsappFinanceiro || inquilino?.telefone || '').trim();
+    const emailPadrao = (inquilino?.emailFinanceiro || inquilino?.email || '').trim();
+    const mesExtenso = formatMesAnoExtenso(cobranca.mesReferencia);
+    const codLabel = contrato?.codigo ? ` (${contrato.codigo})` : '';
 
+    setSendChannel('whatsapp');
     setDestinatarioNome(nomePadrao);
     setDestinatarioNumero(numeroPadrao);
+    setDestinatarioEmail(emailPadrao);
+    setEmailAssunto(`Prestação de Contas e Boleto — ${mesExtenso || cobranca.mesReferencia}${codLabel}`);
     setMensagemEditadaManualmente(false);
     setMensagem(buildDefaultMessage(nomePadrao, cobranca.mesReferencia, true));
     setEnviarSemBoleto(false);
@@ -278,6 +356,7 @@ export default function EnviarWhatsappCobrancaModal({
     }
 
     checkEvolutionStatus();
+    checkEmailStatus();
 
     const gerarPdfPrestacao = async () => {
       setGerandoPrestacao(true);
@@ -330,19 +409,32 @@ export default function EnviarWhatsappCobrancaModal({
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
+  const sendViaWhatsApp = sendChannel === 'whatsapp' || sendChannel === 'ambos';
+  const sendViaEmail = sendChannel === 'email' || sendChannel === 'ambos';
+  const emailValido = /^[^\s@,;]+@[^\s@,;]+\.[^\s@,;]+$/.test(destinatarioEmail.trim());
+
   const canSend =
     !sending &&
     !gerandoPrestacao &&
     !!prestacaoBase64 &&
-    !!destinatarioNumero.trim() &&
     !!mensagem.trim() &&
-    (!!boletoFile || enviarSemBoleto);
+    (!!boletoFile || enviarSemBoleto) &&
+    (!sendViaWhatsApp || !!destinatarioNumero.trim()) &&
+    (!sendViaEmail || (emailValido && !!emailAssunto.trim()));
 
   const handleConfirmSend = async () => {
     setErrorMsg(null);
 
-    if (!destinatarioNumero.trim()) {
+    if (sendViaWhatsApp && !destinatarioNumero.trim()) {
       setErrorMsg('Informe o número de WhatsApp do destinatário.');
+      return;
+    }
+    if (sendViaEmail && !emailValido) {
+      setErrorMsg('Informe um endereço de e-mail válido para o destinatário.');
+      return;
+    }
+    if (sendViaEmail && !emailAssunto.trim()) {
+      setErrorMsg('Informe o assunto do e-mail.');
       return;
     }
     if (!boletoFile && !enviarSemBoleto) {
@@ -354,6 +446,34 @@ export default function EnviarWhatsappCobrancaModal({
       return;
     }
 
+    const recordAuditLog = async (
+      canal: 'whatsapp' | 'email',
+      status: 'sucesso' | 'parcial' | 'erro',
+      opts?: { sentAt?: string; phone?: string; email?: string; filesSent?: string[]; erroMensagem?: string }
+    ) => {
+      try {
+        await addDoc(collection(db, 'notificacoes_enviadas'), {
+          tipo: canal === 'whatsapp' ? 'whatsapp_cobranca_inquilino' : 'email_cobranca_inquilino',
+          canal,
+          status,
+          cobrancaId: cobranca.id,
+          contratoId: cobranca.contratoId,
+          contratoCodigo: contrato?.codigo || '',
+          inquilinoId: cobranca.inquilinoId,
+          mesReferencia: cobranca.mesReferencia,
+          destinatarioNome: destinatarioNome.trim() || inquilino?.nome || '',
+          destinatarioNumero: canal === 'whatsapp' ? opts?.phone || destinatarioNumero.trim() : '',
+          ...(canal === 'email' ? { destinatarioEmail: opts?.email || destinatarioEmail.trim() } : {}),
+          arquivosEnviados: opts?.filesSent || [],
+          ...(opts?.erroMensagem ? { erroMensagem: opts.erroMensagem } : {}),
+          enviadoEm: opts?.sentAt || new Date().toISOString(),
+          enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
+        });
+      } catch (logErr) {
+        console.error(`Aviso ao gravar log de envio (${canal}):`, logErr);
+      }
+    };
+
     try {
       setSending(true);
       const token = await auth.currentUser?.getIdToken();
@@ -362,145 +482,211 @@ export default function EnviarWhatsappCobrancaModal({
         return;
       }
 
-      const response = await fetch('/api/whatsapp/send-cobranca', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          phone: destinatarioNumero,
-          message: mensagem,
-          prestacaoPdfBase64: prestacaoBase64,
-          prestacaoFileName,
-          boletoPdfBase64: !enviarSemBoleto && boletoBase64 ? boletoBase64 : undefined,
-          boletoFileName: !enviarSemBoleto && boletoFile ? boletoFile.name : undefined,
-        }),
-      });
+      const nowIsoFallback = new Date().toISOString();
+      let sentAtFinal = nowIsoFallback;
+      let waOk = false;
+      let emailOk = false;
+      let waPhone = destinatarioNumero.trim();
+      let emailDest = destinatarioEmail.trim();
+      const destinations: string[] = [];
+      const errors: string[] = [];
+      const filesSentSet = new Set<string>();
 
-      const recordAuditLog = async (
-        status: 'sucesso' | 'parcial' | 'erro',
-        opts?: { sentAt?: string; phone?: string; filesSent?: string[]; erroMensagem?: string }
-      ) => {
+      // 1) Envio via WhatsApp (Evolution API)
+      if (sendViaWhatsApp) {
         try {
-          await addDoc(collection(db, 'notificacoes_enviadas'), {
-            tipo: 'whatsapp_cobranca_inquilino',
-            status,
-            cobrancaId: cobranca.id,
-            contratoId: cobranca.contratoId,
-            contratoCodigo: contrato?.codigo || '',
-            inquilinoId: cobranca.inquilinoId,
-            mesReferencia: cobranca.mesReferencia,
-            destinatarioNome: destinatarioNome.trim() || inquilino?.nome || '',
-            destinatarioNumero: opts?.phone || destinatarioNumero.trim(),
-            arquivosEnviados: opts?.filesSent || [],
-            ...(opts?.erroMensagem ? { erroMensagem: opts.erroMensagem } : {}),
-            enviadoEm: opts?.sentAt || new Date().toISOString(),
-            enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
+          const response = await fetch('/api/whatsapp/send-cobranca', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              phone: destinatarioNumero,
+              message: mensagem,
+              prestacaoPdfBase64: prestacaoBase64,
+              prestacaoFileName,
+              boletoPdfBase64: !enviarSemBoleto && boletoBase64 ? boletoBase64 : undefined,
+              boletoFileName: !enviarSemBoleto && boletoFile ? boletoFile.name : undefined,
+            }),
           });
-        } catch (logErr) {
-          console.error('Aviso ao gravar log de envio WhatsApp:', logErr);
+
+          const rawText = await response.text();
+          let data: any = null;
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = null;
+          }
+
+          if (!response.ok || !data) {
+            const msg =
+              data?.error ||
+              (response.ok
+                ? 'Resposta inesperada do servidor ao enviar pelo WhatsApp.'
+                : `O servidor retornou erro HTTP ${response.status} ao enviar pelo WhatsApp.`);
+            await recordAuditLog('whatsapp', data?.partialSuccess ? 'parcial' : 'erro', {
+              filesSent: Array.isArray(data?.filesSent) ? data.filesSent : [],
+              erroMensagem: msg,
+            });
+            errors.push(`WhatsApp: ${msg}`);
+          } else {
+            waOk = true;
+            sentAtFinal = data.sentAt || sentAtFinal;
+            waPhone = data.phone || destinatarioNumero.trim();
+            destinations.push(`WhatsApp (${waPhone})`);
+            (Array.isArray(data.filesSent) ? data.filesSent : [prestacaoFileName]).forEach((f: string) =>
+              filesSentSet.add(f)
+            );
+            await recordAuditLog('whatsapp', 'sucesso', {
+              sentAt: sentAtFinal,
+              phone: waPhone,
+              filesSent: data.filesSent || [prestacaoFileName],
+            });
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar pelo WhatsApp.';
+          await recordAuditLog('whatsapp', 'erro', { erroMensagem: msg });
+          errors.push(`WhatsApp: ${msg}`);
         }
-      };
-
-      const rawText = await response.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
       }
 
-      if (!response.ok) {
-        const msg =
-          data?.error ||
-          `O servidor retornou erro HTTP ${response.status} ao enviar pelo WhatsApp.`;
-        await recordAuditLog(data?.partialSuccess ? 'parcial' : 'erro', {
-          filesSent: Array.isArray(data?.filesSent) ? data.filesSent : [],
-          erroMensagem: msg,
-        });
-        setErrorMsg(msg);
-        return;
+      // 2) Envio via E-mail (SMTP)
+      if (sendViaEmail) {
+        const emailAttachments: Array<{
+          id: string;
+          fileName: string;
+          mimeType: string;
+          base64: string;
+        }> = [
+          {
+            id: 'prestacao',
+            fileName: prestacaoFileName,
+            mimeType: 'application/pdf',
+            base64: prestacaoBase64,
+          },
+        ];
+        if (!enviarSemBoleto && boletoBase64 && boletoFile) {
+          emailAttachments.push({
+            id: 'boleto',
+            fileName: boletoFile.name,
+            mimeType: 'application/pdf',
+            base64: boletoBase64,
+          });
+        }
+
+        try {
+          const response = await fetch('/api/email/send-documentos', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              to: destinatarioEmail.trim(),
+              subject: emailAssunto.trim(),
+              message: mensagem,
+              attachments: emailAttachments,
+            }),
+          });
+
+          const rawText = await response.text();
+          let data: any = null;
+          try {
+            data = JSON.parse(rawText);
+          } catch {
+            data = null;
+          }
+
+          if (!response.ok || !data) {
+            const msg =
+              data?.error ||
+              (response.ok
+                ? 'Resposta inesperada do servidor ao enviar por e-mail.'
+                : `O servidor retornou erro HTTP ${response.status} ao enviar por e-mail.`);
+            await recordAuditLog('email', 'erro', { erroMensagem: msg });
+            errors.push(`E-mail: ${msg}`);
+          } else {
+            emailOk = true;
+            sentAtFinal = data.sentAt || sentAtFinal;
+            emailDest = data.to || destinatarioEmail.trim();
+            destinations.push(`E-mail (${emailDest})`);
+            (Array.isArray(data.filesSent) ? data.filesSent : emailAttachments.map(a => a.fileName)).forEach(
+              (f: string) => filesSentSet.add(f)
+            );
+            await recordAuditLog('email', 'sucesso', {
+              sentAt: sentAtFinal,
+              email: emailDest,
+              filesSent: data.filesSent || emailAttachments.map(a => a.fileName),
+            });
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar por e-mail.';
+          await recordAuditLog('email', 'erro', { erroMensagem: msg });
+          errors.push(`E-mail: ${msg}`);
+        }
       }
 
-      if (!data) {
-        const msg = 'Resposta inesperada do servidor ao enviar pelo WhatsApp.';
-        await recordAuditLog('erro', { erroMensagem: msg });
-        setErrorMsg(msg);
-        return;
-      }
-
-      const nowIso = data.sentAt || new Date().toISOString();
-
-      const cobrancaUpdate: Record<string, any> = {
-        whatsappEnviado: true,
-        whatsappEnviadoEm: nowIso,
-        whatsappDestinatarioNome: destinatarioNome.trim() || inquilino?.nome || '',
-        whatsappDestinatarioNumero: data.phone || destinatarioNumero.trim(),
-      };
-
-      if (!enviarSemBoleto && boletoFile) {
-        cobrancaUpdate.boletoAnexadoNome = boletoFile.name;
-        cobrancaUpdate.boletoAnexadoEm = nowIso;
-      }
-
-      await updateDoc(doc(db, 'cobrancas', cobranca.id), cobrancaUpdate);
-
-      if (syncRotina && cobranca.mesReferencia && cobranca.mesReferencia.includes('/')) {
-        const [mes, ano] = cobranca.mesReferencia.split('/');
-        const fechamentoDocId = `${cobranca.contratoId}_${mes.padStart(2, '0')}_${ano}`;
-        const rotinaUpdate: Record<string, any> = {
-          contratoId: cobranca.contratoId,
-          mesReferencia: cobranca.mesReferencia,
-          passo1_prestacao_inquilino: true,
-          passo3_enviar_whats_inquilino: true,
-          updatedAt: nowIso,
-        };
+      if (waOk || emailOk) {
+        const cobrancaUpdate: Record<string, any> = {};
+        if (waOk) {
+          cobrancaUpdate.whatsappEnviado = true;
+          cobrancaUpdate.whatsappEnviadoEm = sentAtFinal;
+          cobrancaUpdate.whatsappDestinatarioNome = destinatarioNome.trim() || inquilino?.nome || '';
+          cobrancaUpdate.whatsappDestinatarioNumero = waPhone;
+        }
+        if (emailOk) {
+          cobrancaUpdate.emailEnviado = true;
+          cobrancaUpdate.emailEnviadoEm = sentAtFinal;
+          cobrancaUpdate.emailDestinatario = emailDest;
+        }
         if (!enviarSemBoleto && boletoFile) {
-          rotinaUpdate.passo2_boleto_inquilino = true;
+          cobrancaUpdate.boletoAnexadoNome = boletoFile.name;
+          cobrancaUpdate.boletoAnexadoEm = sentAtFinal;
         }
-        if (cobranca.status === 'Pago') {
-          rotinaUpdate.passo4_identificar_pagamento = true;
+        await updateDoc(doc(db, 'cobrancas', cobranca.id), cobrancaUpdate);
+
+        if (syncRotina && cobranca.mesReferencia && cobranca.mesReferencia.includes('/')) {
+          const [mes, ano] = cobranca.mesReferencia.split('/');
+          const fechamentoDocId = `${cobranca.contratoId}_${mes.padStart(2, '0')}_${ano}`;
+          const rotinaUpdate: Record<string, any> = {
+            contratoId: cobranca.contratoId,
+            mesReferencia: cobranca.mesReferencia,
+            passo1_prestacao_inquilino: true,
+            passo3_enviar_whats_inquilino: true,
+            updatedAt: sentAtFinal,
+          };
+          if (!enviarSemBoleto && boletoFile) {
+            rotinaUpdate.passo2_boleto_inquilino = true;
+          }
+          if (cobranca.status === 'Pago') {
+            rotinaUpdate.passo4_identificar_pagamento = true;
+          }
+          await setDoc(doc(db, 'fechamentos_mensais', fechamentoDocId), rotinaUpdate, { merge: true });
         }
-        await setDoc(doc(db, 'fechamentos_mensais', fechamentoDocId), rotinaUpdate, { merge: true });
       }
 
-      await recordAuditLog('sucesso', {
-        sentAt: nowIso,
-        phone: data.phone || destinatarioNumero.trim(),
-        filesSent: data.filesSent || [],
-      });
+      if (errors.length > 0 && !waOk && !emailOk) {
+        setErrorMsg(errors.join(' | '));
+        return;
+      }
 
       setSuccessInfo({
-        filesSent: data.filesSent || [prestacaoFileName],
-        phone: data.phone || destinatarioNumero,
+        filesSent: Array.from(filesSentSet),
+        destinations,
       });
+
+      if (errors.length > 0) {
+        setErrorMsg(`Enviado parcialmente. Falha em: ${errors.join(' | ')}`);
+        return;
+      }
 
       setTimeout(() => {
         onSuccess();
       }, 900);
     } catch (err) {
-      console.error('Erro no envio WhatsApp:', err);
-      try {
-        await addDoc(collection(db, 'notificacoes_enviadas'), {
-          tipo: 'whatsapp_cobranca_inquilino',
-          status: 'erro',
-          cobrancaId: cobranca.id,
-          contratoId: cobranca.contratoId,
-          contratoCodigo: contrato?.codigo || '',
-          inquilinoId: cobranca.inquilinoId,
-          mesReferencia: cobranca.mesReferencia,
-          destinatarioNome: destinatarioNome.trim() || inquilino?.nome || '',
-          destinatarioNumero: destinatarioNumero.trim(),
-          arquivosEnviados: [],
-          erroMensagem: err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar pelo WhatsApp.',
-          enviadoEm: new Date().toISOString(),
-          enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
-        });
-      } catch {
-        // Ignora falha secundária de auditoria
-      }
-      setErrorMsg('Erro de comunicação ao tentar enviar pelo WhatsApp.');
+      console.error('Erro no envio de cobrança:', err);
+      setErrorMsg('Erro de comunicação ao tentar enviar os documentos.');
     } finally {
       setSending(false);
     }
@@ -512,11 +698,25 @@ export default function EnviarWhatsappCobrancaModal({
         {/* Header */}
         <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between bg-[#1E2732] text-white shrink-0">
           <div className="flex items-center gap-3">
-            <div className="p-2 rounded-xl bg-green-500/20 text-green-400">
-              <MessageCircle size={22} />
+            <div
+              className={`p-2 rounded-xl ${
+                sendChannel === 'email'
+                  ? 'bg-blue-500/20 text-blue-300'
+                  : sendChannel === 'ambos'
+                  ? 'bg-orange-500/20 text-[#F47B20]'
+                  : 'bg-green-500/20 text-green-400'
+              }`}
+            >
+              {sendChannel === 'email' ? <Mail size={22} /> : <MessageCircle size={22} />}
             </div>
             <div>
-              <h2 className="text-lg font-bold">Conferência para Envio via WhatsApp</h2>
+              <h2 className="text-lg font-bold">
+                {sendChannel === 'email'
+                  ? 'Conferência para Envio via E-mail'
+                  : sendChannel === 'ambos'
+                  ? 'Conferência para Envio (WhatsApp + E-mail)'
+                  : 'Conferência para Envio via WhatsApp'}
+              </h2>
               <p className="text-xs text-gray-300">
                 {contrato?.codigo ? `${contrato.codigo} • ` : ''}
                 {inquilino?.nome || 'Inquilino'} • Competência {cobranca.mesReferencia} • {formatCurrency(cobranca.valorTotal)}
@@ -532,45 +732,111 @@ export default function EnviarWhatsappCobrancaModal({
           </button>
         </div>
 
-        {/* Status Bar Evolution API */}
-        <div className="px-6 py-2.5 bg-gray-50 border-b border-gray-100 space-y-1.5 text-xs shrink-0">
+        {/* Canal de Envio + Status Bar */}
+        <div className="px-6 py-2.5 bg-gray-50 border-b border-gray-100 space-y-2 text-xs shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {evoStatus.loading ? (
-                <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
-                  <Loader2 size={14} className="animate-spin" />
-                  Verificando conexão com Evolution API...
-                </span>
-              ) : evoStatus.connected ? (
-                <span className="inline-flex items-center gap-1.5 text-green-700 bg-green-100 px-2.5 py-1 rounded-full font-semibold">
-                  <Wifi size={13} />
-                  WhatsApp conectado ({evoStatus.instance})
-                </span>
-              ) : !evoStatus.configured ? (
-                <span className="inline-flex items-center gap-1.5 text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full font-semibold">
-                  <WifiOff size={13} />
-                  Evolution API não configurada corretamente
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-red-700 bg-red-100 px-2.5 py-1 rounded-full font-semibold">
-                  <WifiOff size={13} />
-                  Instância {evoStatus.instance || ''} desconectada ({evoStatus.state})
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={checkEvolutionStatus}
-              disabled={evoStatus.loading}
-              className="inline-flex items-center gap-1 text-gray-600 hover:text-[#1E2732] font-medium disabled:opacity-50"
+            <div
+              className="inline-flex bg-white p-0.5 rounded-lg border border-gray-200"
+              role="group"
+              aria-label="Canal de envio"
             >
-              <RefreshCw size={13} className={evoStatus.loading ? 'animate-spin' : ''} />
-              Atualizar status
-            </button>
+              {[
+                { id: 'whatsapp' as SendChannel, label: 'WhatsApp', icon: MessageCircle },
+                { id: 'email' as SendChannel, label: 'E-mail', icon: Mail },
+                { id: 'ambos' as SendChannel, label: 'Ambos', icon: Send },
+              ].map(opt => {
+                const Icon = opt.icon;
+                const active = sendChannel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSendChannel(opt.id)}
+                    className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      active
+                        ? opt.id === 'whatsapp'
+                          ? 'bg-green-600 text-white'
+                          : opt.id === 'email'
+                          ? 'bg-blue-600 text-white'
+                          : 'bg-[#1E2732] text-white'
+                        : 'text-gray-600 hover:text-[#1E2732]'
+                    }`}
+                  >
+                    <Icon size={13} />
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {sendViaWhatsApp && (
+                evoStatus.loading ? (
+                  <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
+                    <Loader2 size={13} className="animate-spin" />
+                    WhatsApp...
+                  </span>
+                ) : evoStatus.connected ? (
+                  <span className="inline-flex items-center gap-1 text-green-700 bg-green-100 px-2.5 py-1 rounded-full font-semibold">
+                    <Wifi size={12} />
+                    WhatsApp OK
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-red-700 bg-red-100 px-2.5 py-1 rounded-full font-semibold">
+                    <WifiOff size={12} />
+                    {!evoStatus.configured ? 'WhatsApp não config.' : `WhatsApp ${evoStatus.state}`}
+                  </span>
+                )
+              )}
+
+              {sendViaEmail && (
+                emailStatus.loading ? (
+                  <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
+                    <Loader2 size={13} className="animate-spin" />
+                    SMTP...
+                  </span>
+                ) : emailStatus.configured ? (
+                  <span
+                    className="inline-flex items-center gap-1 text-blue-700 bg-blue-100 px-2.5 py-1 rounded-full font-semibold"
+                    title={emailStatus.user ? `Remetente: ${emailStatus.user}` : undefined}
+                  >
+                    <Mail size={12} />
+                    E-mail OK
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full font-semibold">
+                    <AlertCircle size={12} />
+                    SMTP não configurado
+                  </span>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  checkEvolutionStatus();
+                  checkEmailStatus();
+                }}
+                disabled={evoStatus.loading || emailStatus.loading}
+                className="inline-flex items-center gap-1 text-gray-600 hover:text-[#1E2732] font-medium disabled:opacity-50"
+              >
+                <RefreshCw
+                  size={13}
+                  className={evoStatus.loading || emailStatus.loading ? 'animate-spin' : ''}
+                />
+                Atualizar
+              </button>
+            </div>
           </div>
-          {!evoStatus.loading && !evoStatus.connected && evoStatus.message && (
+
+          {sendViaWhatsApp && !evoStatus.loading && !evoStatus.connected && evoStatus.message && (
             <p className="text-[11px] text-red-700 bg-red-50/80 border border-red-100 rounded-lg px-2.5 py-1.5">
-              {evoStatus.message}
+              WhatsApp: {evoStatus.message}
+            </p>
+          )}
+          {sendViaEmail && !emailStatus.loading && !emailStatus.configured && emailStatus.message && (
+            <p className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200 rounded-lg px-2.5 py-1.5">
+              E-mail (SMTP): {emailStatus.message}
             </p>
           )}
         </div>
@@ -590,7 +856,7 @@ export default function EnviarWhatsappCobrancaModal({
               <div>
                 <p className="font-bold">Envio realizado com sucesso!</p>
                 <p className="text-xs mt-0.5">
-                  Arquivos enviados para {successInfo.phone}: {successInfo.filesSent.join(', ')}.
+                  Enviado via {successInfo.destinations.join(' e ')}: {successInfo.filesSent.join(', ')}.
                 </p>
               </div>
             </div>
@@ -611,18 +877,51 @@ export default function EnviarWhatsappCobrancaModal({
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-gray-600 uppercase">
-                Número do WhatsApp (com DDD) *
-              </label>
-              <input
-                type="text"
-                value={destinatarioNumero}
-                onChange={(e) => setDestinatarioNumero(e.target.value)}
-                placeholder="Ex: (11) 99999-9999"
-                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-              />
-            </div>
+            {sendViaWhatsApp && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  Número do WhatsApp (com DDD) *
+                </label>
+                <input
+                  type="text"
+                  value={destinatarioNumero}
+                  onChange={(e) => setDestinatarioNumero(e.target.value)}
+                  placeholder="Ex: (11) 99999-9999"
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
+
+            {sendViaEmail && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  E-mail do Inquilino *
+                </label>
+                <input
+                  type="email"
+                  value={destinatarioEmail}
+                  onChange={(e) => setDestinatarioEmail(e.target.value)}
+                  placeholder="Ex: inquilino@email.com"
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
+
+            {sendViaEmail && (
+              <div className="md:col-span-2 space-y-1">
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  Assunto do E-mail *
+                </label>
+                <input
+                  type="text"
+                  value={emailAssunto}
+                  onChange={(e) => setEmailAssunto(e.target.value)}
+                  placeholder="Prestação de Contas e Boleto"
+                  maxLength={200}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
           </div>
 
           {/* 2. Anexos */}
@@ -836,17 +1135,31 @@ export default function EnviarWhatsappCobrancaModal({
             type="button"
             onClick={handleConfirmSend}
             disabled={!canSend}
-            className="px-5 py-2.5 bg-green-600 text-white rounded-xl hover:bg-green-700 font-semibold text-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+            className={`px-5 py-2.5 text-white rounded-xl font-semibold text-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm ${
+              sendChannel === 'email'
+                ? 'bg-blue-600 hover:bg-blue-700'
+                : sendChannel === 'ambos'
+                ? 'bg-[#1E2732] hover:bg-[#F47B20]'
+                : 'bg-green-600 hover:bg-green-700'
+            }`}
           >
             {sending ? (
               <>
                 <Loader2 size={16} className="animate-spin" />
-                Enviando pelo WhatsApp...
+                {sendChannel === 'email'
+                  ? 'Enviando por E-mail...'
+                  : sendChannel === 'ambos'
+                  ? 'Enviando via WhatsApp e E-mail...'
+                  : 'Enviando pelo WhatsApp...'}
               </>
             ) : (
               <>
-                <Send size={16} />
-                Confirmar e Enviar via WhatsApp
+                {sendChannel === 'email' ? <Mail size={16} /> : <Send size={16} />}
+                {sendChannel === 'email'
+                  ? 'Confirmar e Enviar por E-mail'
+                  : sendChannel === 'ambos'
+                  ? 'Confirmar e Enviar (WhatsApp + E-mail)'
+                  : 'Confirmar e Enviar via WhatsApp'}
               </>
             )}
           </button>

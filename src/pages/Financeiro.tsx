@@ -75,6 +75,9 @@ export interface Cobranca {
   whatsappEnviadoEm?: string;
   whatsappDestinatarioNome?: string;
   whatsappDestinatarioNumero?: string;
+  emailEnviado?: boolean;
+  emailEnviadoEm?: string;
+  emailDestinatario?: string;
 }
 
 export interface Repasse {
@@ -108,6 +111,9 @@ export interface Repasse {
   whatsappDestinatarioNome?: string;
   whatsappDestinatarioNumero?: string;
   whatsappComprovantesEnviados?: string[];
+  emailEnviado?: boolean;
+  emailEnviadoEm?: string;
+  emailDestinatario?: string;
 }
 
 export interface DespesaAvulsa {

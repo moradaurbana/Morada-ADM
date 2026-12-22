@@ -6,9 +6,11 @@ import {
   Building2,
   CheckCircle2,
   Eye,
+  FileCode2,
   FileText,
   Landmark,
   Loader2,
+  Mail,
   MessageCircle,
   Paperclip,
   Receipt,
@@ -43,6 +45,16 @@ interface EvolutionStatus {
   connected: boolean;
   state: string;
   instance?: string;
+  message?: string;
+}
+
+type SendChannel = 'whatsapp' | 'email' | 'ambos';
+
+interface EmailStatus {
+  loading: boolean;
+  configured: boolean;
+  user?: string;
+  allowedDomainsRestricted?: boolean;
   message?: string;
 }
 
@@ -110,6 +122,13 @@ function normalizeMimeType(file: File): string | null {
   return null;
 }
 
+function normalizeXmlMimeType(file: File): string | null {
+  const t = (file.type || '').toLowerCase();
+  const n = file.name.toLowerCase();
+  if (t === 'application/xml' || t === 'text/xml' || n.endsWith('.xml')) return 'application/xml';
+  return null;
+}
+
 function getSaudacaoPorHorario(): string {
   const hora = new Date().getHours();
   if (hora >= 5 && hora < 12) return 'Bom dia';
@@ -124,6 +143,9 @@ function buildRepasseMessage(params: {
   includeRepasse: boolean;
   includeCondominio: boolean;
   includeIptu: boolean;
+  includeNotaFiscal: boolean;
+  hasNfPdf?: boolean;
+  hasNfXml?: boolean;
 }): string {
   const nome = (params.saudacao || 'Proprietário(a)').trim();
   const cumprimento = getSaudacaoPorHorario();
@@ -134,8 +156,19 @@ function buildRepasseMessage(params: {
   if (params.includeRepasse) itens.push('🏦 Comprovante de transferência do repasse de aluguel');
   if (params.includeCondominio) itens.push('🏢 Comprovante de pagamento do condomínio');
   if (params.includeIptu) itens.push('🏛️ Comprovante de pagamento do IPTU');
+  if (params.includeNotaFiscal) {
+    if (params.hasNfPdf && params.hasNfXml) {
+      itens.push('🧾 Nota fiscal (PDF e XML)');
+    } else if (params.hasNfXml) {
+      itens.push('🧾 Nota fiscal (XML)');
+    } else if (params.hasNfPdf) {
+      itens.push('🧾 Nota fiscal (PDF)');
+    } else {
+      itens.push('🧾 Nota fiscal');
+    }
+  }
 
-  const lista = itens.length > 0 ? `\n\nDocumento anexos:\n${itens.join('\n')}` : '';
+  const lista = itens.length > 0 ? `\n\nDocumentos anexos:\n${itens.join('\n')}` : '';
 
   return (
     `${cumprimento}, ${nome}! Tudo bem? 👋\n\n` +
@@ -163,8 +196,16 @@ export default function EnviarWhatsappRepasseModal({
     state: 'unknown',
   });
 
+  const [emailStatus, setEmailStatus] = useState<EmailStatus>({
+    loading: false,
+    configured: false,
+  });
+
+  const [sendChannel, setSendChannel] = useState<SendChannel>('whatsapp');
   const [destinatarioNome, setDestinatarioNome] = useState('');
   const [destinatarioNumero, setDestinatarioNumero] = useState('');
+  const [destinatarioEmail, setDestinatarioEmail] = useState('');
+  const [emailAssunto, setEmailAssunto] = useState('');
   const [mensagem, setMensagem] = useState('');
   const [mensagemEditadaManualmente, setMensagemEditadaManualmente] = useState(false);
 
@@ -187,15 +228,22 @@ export default function EnviarWhatsappRepasseModal({
   const [includeIptu, setIncludeIptu] = useState(false);
   const [iptuAnexo, setIptuAnexo] = useState<AttachedComprovante | null>(null);
 
-  const [previewTarget, setPreviewTarget] = useState<'none' | 'prestacao' | 'repasse' | 'condominio' | 'iptu'>('none');
+  // 5. Nota Fiscal — PDF e/ou XML (Opcional)
+  const [includeNotaFiscal, setIncludeNotaFiscal] = useState(false);
+  const [notaFiscalPdfAnexo, setNotaFiscalPdfAnexo] = useState<AttachedComprovante | null>(null);
+  const [notaFiscalXmlAnexo, setNotaFiscalXmlAnexo] = useState<AttachedComprovante | null>(null);
+
+  const [previewTarget, setPreviewTarget] = useState<'none' | 'prestacao' | 'repasse' | 'condominio' | 'iptu' | 'nf_pdf'>('none');
   const [syncRotina, setSyncRotina] = useState(true);
   const [sending, setSending] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
-  const [successInfo, setSuccessInfo] = useState<{ filesSent: string[]; phone: string } | null>(null);
+  const [successInfo, setSuccessInfo] = useState<{ filesSent: string[]; summary: string } | null>(null);
 
   const repasseInputRef = useRef<HTMLInputElement | null>(null);
   const condominioInputRef = useRef<HTMLInputElement | null>(null);
   const iptuInputRef = useRef<HTMLInputElement | null>(null);
+  const nfPdfInputRef = useRef<HTMLInputElement | null>(null);
+  const nfXmlInputRef = useRef<HTMLInputElement | null>(null);
   const previewSectionRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -264,11 +312,47 @@ export default function EnviarWhatsappRepasseModal({
     }
   };
 
+  const checkEmailStatus = async () => {
+    setEmailStatus(prev => ({ ...prev, loading: true }));
+    try {
+      const token = await auth.currentUser?.getIdToken();
+      if (!token) {
+        setEmailStatus({ loading: false, configured: false, message: 'Usuário não autenticado.' });
+        return;
+      }
+      const resp = await fetch('/api/email/status', {
+        headers: { Authorization: `Bearer ${token}` },
+      });
+      const data = await resp.json().catch(() => null);
+      if (!resp.ok || !data) {
+        setEmailStatus({
+          loading: false,
+          configured: false,
+          message: data?.error || `Falha ao verificar SMTP (HTTP ${resp.status}).`,
+        });
+        return;
+      }
+      setEmailStatus({
+        loading: false,
+        configured: !!data.configured,
+        user: data.user || '',
+        allowedDomainsRestricted: !!data.allowedDomainsRestricted,
+        message: data.message,
+      });
+    } catch {
+      setEmailStatus({
+        loading: false,
+        configured: false,
+        message: 'Não foi possível verificar o status do e-mail no servidor.',
+      });
+    }
+  };
+
   const processReceiptFile = async (
     file: File | null,
     setter: React.Dispatch<React.SetStateAction<AttachedComprovante | null>>,
     toggleInclude: React.Dispatch<React.SetStateAction<boolean>>,
-    targetName: 'repasse' | 'condominio' | 'iptu'
+    targetName: 'repasse' | 'condominio' | 'iptu' | 'nf_pdf'
   ) => {
     setErrorMsg(null);
     if (!file) {
@@ -279,7 +363,7 @@ export default function EnviarWhatsappRepasseModal({
 
     const mimeType = normalizeMimeType(file);
     if (!mimeType) {
-      setErrorMsg('Formato inválido. Envie o comprovante em PDF, PNG, JPG ou WEBP.');
+      setErrorMsg('Formato inválido. Envie o arquivo em PDF, PNG, JPG ou WEBP.');
       return;
     }
 
@@ -297,6 +381,33 @@ export default function EnviarWhatsappRepasseModal({
     }
   };
 
+  const processXmlFile = async (file: File | null) => {
+    setErrorMsg(null);
+    if (!file) {
+      setNotaFiscalXmlAnexo(null);
+      return;
+    }
+
+    const mimeType = normalizeXmlMimeType(file);
+    if (!mimeType) {
+      setErrorMsg('Formato inválido para XML. Envie um arquivo com extensão .xml.');
+      return;
+    }
+
+    if (file.size > MAX_FILE_BYTES) {
+      setErrorMsg('O arquivo XML excede o limite de 12 MB.');
+      return;
+    }
+
+    try {
+      const { base64, dataUrl } = await readFileAsBase64(file);
+      setNotaFiscalXmlAnexo({ file, base64, mimeType, dataUrl });
+      setIncludeNotaFiscal(true);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Erro ao ler o arquivo XML.');
+    }
+  };
+
   useEffect(() => {
     if (!isOpen || !repasse) return;
 
@@ -304,6 +415,8 @@ export default function EnviarWhatsappRepasseModal({
 
     const nomePadrao = (proprietario?.nomeFinanceiro || proprietario?.nome || '').trim();
     const numeroPadrao = (proprietario?.whatsappFinanceiro || proprietario?.telefone || '').trim();
+    const emailPadrao = (proprietario?.emailFinanceiro || proprietario?.email || '').trim();
+    const mesExtenso = formatMesAnoExtenso(repasse.mesReferencia);
 
     // Sugere automaticamente Condomínio / IPTU se o repasse possui desconto administrado pela imobiliária
     const condPelaAdm =
@@ -313,12 +426,20 @@ export default function EnviarWhatsappRepasseModal({
       repasse.tipoIptu === 'desconto' ||
       (Number(repasse.valorIptu) > 0 && repasse.tipoIptu !== 'repasse');
 
+    setSendChannel('whatsapp');
     setDestinatarioNome(nomePadrao);
     setDestinatarioNumero(numeroPadrao);
+    setDestinatarioEmail(emailPadrao);
+    setEmailAssunto(
+      `Prestação de Contas e Repasse — ${mesExtenso || repasse.mesReferencia}${
+        contrato?.codigo ? ` (${contrato.codigo})` : ''
+      }`
+    );
     setIncludePrestacao(true);
     setIncludeRepasse(true);
     setIncludeCondominio(condPelaAdm);
     setIncludeIptu(iptuPelaAdm);
+    setIncludeNotaFiscal(false);
     setMensagemEditadaManualmente(false);
     setMensagem(
       buildRepasseMessage({
@@ -328,11 +449,14 @@ export default function EnviarWhatsappRepasseModal({
         includeRepasse: true,
         includeCondominio: condPelaAdm,
         includeIptu: iptuPelaAdm,
+        includeNotaFiscal: false,
       })
     );
 
     setCondominioAnexo(null);
     setIptuAnexo(null);
+    setNotaFiscalPdfAnexo(null);
+    setNotaFiscalXmlAnexo(null);
     setPreviewTarget('none');
     setSyncRotina(true);
     setErrorMsg(null);
@@ -345,6 +469,7 @@ export default function EnviarWhatsappRepasseModal({
     }
 
     checkEvolutionStatus();
+    checkEmailStatus();
 
     const gerarPdfProprietario = async () => {
       setGerandoPrestacao(true);
@@ -400,6 +525,9 @@ export default function EnviarWhatsappRepasseModal({
         includeRepasse,
         includeCondominio,
         includeIptu,
+        includeNotaFiscal,
+        hasNfPdf: !!notaFiscalPdfAnexo,
+        hasNfXml: !!notaFiscalXmlAnexo,
       })
     );
   }, [
@@ -410,6 +538,9 @@ export default function EnviarWhatsappRepasseModal({
     includeRepasse,
     includeCondominio,
     includeIptu,
+    includeNotaFiscal,
+    notaFiscalPdfAnexo,
+    notaFiscalXmlAnexo,
     mensagemEditadaManualmente,
   ]);
 
@@ -418,24 +549,37 @@ export default function EnviarWhatsappRepasseModal({
   const formatCurrency = (val: number) =>
     new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' }).format(val || 0);
 
+  const sendViaWhatsApp = sendChannel === 'whatsapp' || sendChannel === 'ambos';
+  const sendViaEmail = sendChannel === 'email' || sendChannel === 'ambos';
+
+  const nfAttachmentsCount =
+    includeNotaFiscal ? (notaFiscalPdfAnexo ? 1 : 0) + (notaFiscalXmlAnexo ? 1 : 0) : 0;
+
   const selectedCount =
     (includePrestacao ? 1 : 0) +
     (includeRepasse ? 1 : 0) +
     (includeCondominio ? 1 : 0) +
-    (includeIptu ? 1 : 0);
+    (includeIptu ? 1 : 0) +
+    nfAttachmentsCount;
 
   const missingFiles: string[] = [];
   if (includePrestacao && !prestacaoBase64) missingFiles.push('Prestação de Contas (PDF)');
   if (includeRepasse && !repasseAnexo) missingFiles.push('Comprovante de Transferência do Repasse');
   if (includeCondominio && !condominioAnexo) missingFiles.push('Comprovante do Condomínio');
   if (includeIptu && !iptuAnexo) missingFiles.push('Comprovante do IPTU');
+  if (includeNotaFiscal && !notaFiscalPdfAnexo && !notaFiscalXmlAnexo) {
+    missingFiles.push('Nota Fiscal (PDF ou XML)');
+  }
+
+  const emailValido = /^[^\s@,;<>"]+@[^\s@,;<>"]+\.[^\s@,;<>"]{2,}$/.test(destinatarioEmail.trim());
 
   const canSend =
     !sending &&
     !gerandoPrestacao &&
     selectedCount > 0 &&
     missingFiles.length === 0 &&
-    !!destinatarioNumero.trim() &&
+    (!sendViaWhatsApp || !!destinatarioNumero.trim()) &&
+    (!sendViaEmail || (emailValido && !!emailAssunto.trim())) &&
     !!mensagem.trim();
 
   const comboLabelParts: string[] = [];
@@ -443,14 +587,28 @@ export default function EnviarWhatsappRepasseModal({
   if (includeRepasse) comboLabelParts.push('Comprovante de Repasse');
   if (includeCondominio) comboLabelParts.push('Condomínio');
   if (includeIptu) comboLabelParts.push('IPTU');
+  if (includeNotaFiscal) {
+    if (notaFiscalPdfAnexo && notaFiscalXmlAnexo) comboLabelParts.push('NF (PDF + XML)');
+    else if (notaFiscalXmlAnexo) comboLabelParts.push('NF (XML)');
+    else if (notaFiscalPdfAnexo) comboLabelParts.push('NF (PDF)');
+    else comboLabelParts.push('Nota Fiscal');
+  }
   const comboResumo =
     comboLabelParts.length > 0 ? comboLabelParts.join(' + ') : 'Nenhum documento selecionado';
 
   const handleConfirmSend = async () => {
     setErrorMsg(null);
 
-    if (!destinatarioNumero.trim()) {
+    if (sendViaWhatsApp && !destinatarioNumero.trim()) {
       setErrorMsg('Informe o número de WhatsApp do proprietário.');
+      return;
+    }
+    if (sendViaEmail && !emailValido) {
+      setErrorMsg('Informe um endereço de e-mail válido para o proprietário.');
+      return;
+    }
+    if (sendViaEmail && !emailAssunto.trim()) {
+      setErrorMsg('Informe o assunto do e-mail.');
       return;
     }
     if (selectedCount === 0) {
@@ -506,6 +664,62 @@ export default function EnviarWhatsappRepasseModal({
         base64: iptuAnexo.base64,
       });
     }
+    if (includeNotaFiscal && notaFiscalPdfAnexo) {
+      attachments.push({
+        id: 'nota_fiscal_pdf',
+        label: 'Nota fiscal (PDF)',
+        fileName: notaFiscalPdfAnexo.file.name,
+        mimeType: notaFiscalPdfAnexo.mimeType,
+        base64: notaFiscalPdfAnexo.base64,
+      });
+    }
+    if (includeNotaFiscal && notaFiscalXmlAnexo) {
+      attachments.push({
+        id: 'nota_fiscal_xml',
+        label: 'Nota fiscal (XML)',
+        fileName: notaFiscalXmlAnexo.file.name,
+        mimeType: notaFiscalXmlAnexo.mimeType,
+        base64: notaFiscalXmlAnexo.base64,
+      });
+    }
+
+    const comprovantesIds = attachments.map(a => a.id);
+
+    const recordAuditLog = async (
+      canal: 'whatsapp' | 'email',
+      status: 'sucesso' | 'parcial' | 'erro',
+      opts?: {
+        sentAt?: string;
+        phone?: string;
+        email?: string;
+        filesSent?: string[];
+        erroMensagem?: string;
+      }
+    ) => {
+      try {
+        await addDoc(collection(db, 'notificacoes_enviadas'), {
+          tipo: canal === 'email' ? 'email_repasse_proprietario' : 'whatsapp_repasse_proprietario',
+          canal,
+          status,
+          repasseId: repasse.id,
+          contratoId: repasse.contratoId,
+          contratoCodigo: contrato?.codigo || '',
+          proprietarioId: repasse.proprietarioId,
+          mesReferencia: repasse.mesReferencia,
+          destinatarioNome: destinatarioNome.trim() || proprietario?.nome || '',
+          ...(canal === 'whatsapp'
+            ? { destinatarioNumero: opts?.phone || destinatarioNumero.trim() }
+            : { destinatarioEmail: opts?.email || destinatarioEmail.trim() }),
+          comprovantesIncluidos: comprovantesIds,
+          arquivosEnviados: opts?.filesSent || [],
+          ...(opts?.erroMensagem ? { erroMensagem: opts.erroMensagem } : {}),
+          enviadoEm: opts?.sentAt || new Date().toISOString(),
+          enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
+        });
+      } catch (logErr) {
+        console.error(`Aviso ao gravar log de envio (${canal}):`, logErr);
+      }
+    };
 
     try {
       setSending(true);
@@ -515,84 +729,113 @@ export default function EnviarWhatsappRepasseModal({
         return;
       }
 
-      const response = await fetch('/api/whatsapp/send-repasse', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${token}`,
-        },
-        body: JSON.stringify({
-          phone: destinatarioNumero,
-          message: mensagem,
-          attachments,
-        }),
-      });
+      const repasseUpdate: Record<string, any> = {};
+      const succeededChannels: string[] = [];
+      const failedMessages: string[] = [];
+      let filesSentFinal: string[] = [];
+      let latestSentAt = new Date().toISOString();
 
-      const comprovantesIds = attachments.map(a => a.id);
-      const recordAuditLog = async (
-        status: 'sucesso' | 'parcial' | 'erro',
-        opts?: { sentAt?: string; phone?: string; filesSent?: string[]; erroMensagem?: string }
-      ) => {
+      if (sendViaWhatsApp) {
         try {
-          await addDoc(collection(db, 'notificacoes_enviadas'), {
-            tipo: 'whatsapp_repasse_proprietario',
-            status,
-            repasseId: repasse.id,
-            contratoId: repasse.contratoId,
-            contratoCodigo: contrato?.codigo || '',
-            proprietarioId: repasse.proprietarioId,
-            mesReferencia: repasse.mesReferencia,
-            destinatarioNome: destinatarioNome.trim() || proprietario?.nome || '',
-            destinatarioNumero: opts?.phone || destinatarioNumero.trim(),
-            comprovantesIncluidos: comprovantesIds,
-            arquivosEnviados: opts?.filesSent || [],
-            ...(opts?.erroMensagem ? { erroMensagem: opts.erroMensagem } : {}),
-            enviadoEm: opts?.sentAt || new Date().toISOString(),
-            enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
+          const response = await fetch('/api/whatsapp/send-repasse', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              phone: destinatarioNumero,
+              message: mensagem,
+              attachments,
+            }),
           });
-        } catch (logErr) {
-          console.error('Aviso ao gravar log de envio WhatsApp (Proprietário):', logErr);
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data) {
+            const msg =
+              data?.error ||
+              `Falha no WhatsApp (HTTP ${response.status}).`;
+            await recordAuditLog('whatsapp', data?.partialSuccess ? 'parcial' : 'erro', {
+              filesSent: Array.isArray(data?.filesSent) ? data.filesSent : [],
+              erroMensagem: msg,
+            });
+            failedMessages.push(`WhatsApp: ${msg}`);
+          } else {
+            const sentAt = data.sentAt || new Date().toISOString();
+            latestSentAt = sentAt;
+            repasseUpdate.whatsappEnviado = true;
+            repasseUpdate.whatsappEnviadoEm = sentAt;
+            repasseUpdate.whatsappDestinatarioNome = destinatarioNome.trim() || proprietario?.nome || '';
+            repasseUpdate.whatsappDestinatarioNumero = data.phone || destinatarioNumero.trim();
+            repasseUpdate.whatsappComprovantesEnviados = comprovantesIds;
+            const sentList = Array.isArray(data.filesSent) ? data.filesSent : attachments.map(a => a.fileName);
+            filesSentFinal = sentList;
+            await recordAuditLog('whatsapp', 'sucesso', {
+              sentAt,
+              phone: data.phone || destinatarioNumero.trim(),
+              filesSent: sentList,
+            });
+            succeededChannels.push(`WhatsApp (${data.phone || destinatarioNumero.trim()})`);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar pelo WhatsApp.';
+          await recordAuditLog('whatsapp', 'erro', { erroMensagem: msg });
+          failedMessages.push(`WhatsApp: ${msg}`);
         }
-      };
-
-      const rawText = await response.text();
-      let data: any = null;
-      try {
-        data = JSON.parse(rawText);
-      } catch {
-        data = null;
       }
 
-      if (!response.ok) {
-        const msg =
-          data?.error ||
-          `O servidor retornou erro HTTP ${response.status} ao enviar pelo WhatsApp.`;
-        await recordAuditLog(data?.partialSuccess ? 'parcial' : 'erro', {
-          filesSent: Array.isArray(data?.filesSent) ? data.filesSent : [],
-          erroMensagem: msg,
-        });
-        setErrorMsg(msg);
-        return;
+      if (sendViaEmail) {
+        try {
+          const response = await fetch('/api/email/send-documentos', {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              Authorization: `Bearer ${token}`,
+            },
+            body: JSON.stringify({
+              to: destinatarioEmail.trim(),
+              subject: emailAssunto.trim(),
+              message: mensagem,
+              attachments,
+            }),
+          });
+          const data = await response.json().catch(() => null);
+          if (!response.ok || !data) {
+            const msg = data?.error || `Falha no e-mail (HTTP ${response.status}).`;
+            await recordAuditLog('email', 'erro', { erroMensagem: msg });
+            failedMessages.push(`E-mail: ${msg}`);
+          } else {
+            const sentAt = data.sentAt || new Date().toISOString();
+            latestSentAt = sentAt;
+            repasseUpdate.emailEnviado = true;
+            repasseUpdate.emailEnviadoEm = sentAt;
+            repasseUpdate.emailDestinatario = data.email || destinatarioEmail.trim();
+            repasseUpdate.emailComprovantesEnviados = comprovantesIds;
+            const sentList = Array.isArray(data.filesSent) ? data.filesSent : attachments.map(a => a.fileName);
+            filesSentFinal = sentList;
+            await recordAuditLog('email', 'sucesso', {
+              sentAt,
+              email: data.email || destinatarioEmail.trim(),
+              filesSent: sentList,
+            });
+            succeededChannels.push(`E-mail (${data.email || destinatarioEmail.trim()})`);
+          }
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar por e-mail.';
+          await recordAuditLog('email', 'erro', { erroMensagem: msg });
+          failedMessages.push(`E-mail: ${msg}`);
+        }
       }
 
-      if (!data) {
-        const msg = 'Resposta inesperada do servidor ao enviar pelo WhatsApp.';
-        await recordAuditLog('erro', { erroMensagem: msg });
-        setErrorMsg(msg);
-        return;
+      if (Object.keys(repasseUpdate).length > 0) {
+        await updateDoc(doc(db, 'repasses', repasse.id), repasseUpdate);
       }
 
-      const nowIso = data.sentAt || new Date().toISOString();
-
-      await updateDoc(doc(db, 'repasses', repasse.id), {
-        whatsappEnviado: true,
-        whatsappEnviadoEm: nowIso,
-        whatsappDestinatarioNome: destinatarioNome.trim() || proprietario?.nome || '',
-        whatsappDestinatarioNumero: data.phone || destinatarioNumero.trim(),
-        whatsappComprovantesEnviados: comprovantesIds,
-      });
-
-      if (syncRotina && repasse.mesReferencia && repasse.mesReferencia.includes('/')) {
+      if (
+        succeededChannels.length > 0 &&
+        syncRotina &&
+        repasse.mesReferencia &&
+        repasse.mesReferencia.includes('/')
+      ) {
         const [mes, ano] = repasse.mesReferencia.split('/');
         const fechamentoDocId = `${repasse.contratoId}_${mes.padStart(2, '0')}_${ano}`;
         const rotinaUpdate: Record<string, any> = {
@@ -604,51 +847,29 @@ export default function EnviarWhatsappRepasseModal({
           passo7_prestacao_proprietario: true,
           passo8_repasse_proprietario: true,
           passo9_enviar_whats_proprietario: true,
-          updatedAt: nowIso,
+          updatedAt: latestSentAt,
         };
         if (cobranca?.boletoAnexadoNome) rotinaUpdate.passo2_boleto_inquilino = true;
-        if (cobranca?.whatsappEnviado) rotinaUpdate.passo3_enviar_whats_inquilino = true;
+        if (cobranca?.whatsappEnviado || cobranca?.emailEnviado) {
+          rotinaUpdate.passo3_enviar_whats_inquilino = true;
+        }
 
         await setDoc(doc(db, 'fechamentos_mensais', fechamentoDocId), rotinaUpdate, { merge: true });
       }
 
-      await recordAuditLog('sucesso', {
-        sentAt: nowIso,
-        phone: data.phone || destinatarioNumero.trim(),
-        filesSent: data.filesSent || [],
-      });
-
-      setSuccessInfo({
-        filesSent: data.filesSent || attachments.map(a => a.fileName),
-        phone: data.phone || destinatarioNumero,
-      });
-
-      setTimeout(() => {
-        onSuccess();
-      }, 900);
-    } catch (err) {
-      console.error('Erro no envio WhatsApp (Proprietário):', err);
-      try {
-        await addDoc(collection(db, 'notificacoes_enviadas'), {
-          tipo: 'whatsapp_repasse_proprietario',
-          status: 'erro',
-          repasseId: repasse.id,
-          contratoId: repasse.contratoId,
-          contratoCodigo: contrato?.codigo || '',
-          proprietarioId: repasse.proprietarioId,
-          mesReferencia: repasse.mesReferencia,
-          destinatarioNome: destinatarioNome.trim() || proprietario?.nome || '',
-          destinatarioNumero: destinatarioNumero.trim(),
-          comprovantesIncluidos: attachments.map(a => a.id),
-          arquivosEnviados: [],
-          erroMensagem: err instanceof Error ? err.message : 'Erro de comunicação ao tentar enviar pelo WhatsApp.',
-          enviadoEm: new Date().toISOString(),
-          enviadoPor: auth.currentUser?.email || auth.currentUser?.uid || 'sistema',
+      if (succeededChannels.length > 0) {
+        setSuccessInfo({
+          filesSent: filesSentFinal,
+          summary: succeededChannels.join(' e '),
         });
-      } catch {
-        // Ignora falha secundária de auditoria
       }
-      setErrorMsg('Erro de comunicação ao tentar enviar pelo WhatsApp.');
+      if (failedMessages.length > 0) {
+        setErrorMsg(failedMessages.join(' | '));
+      } else if (succeededChannels.length > 0) {
+        setTimeout(() => {
+          onSuccess();
+        }, 900);
+      }
     } finally {
       setSending(false);
     }
@@ -678,6 +899,8 @@ export default function EnviarWhatsappRepasseModal({
         ? condominioAnexo
         : previewTarget === 'iptu'
         ? iptuAnexo
+        : previewTarget === 'nf_pdf'
+        ? notaFiscalPdfAnexo
         : null;
 
     if (!activeAnexo) return null;
@@ -731,45 +954,103 @@ export default function EnviarWhatsappRepasseModal({
           </button>
         </div>
 
-        {/* Status Bar Evolution API */}
-        <div className="px-6 py-2.5 bg-gray-50 border-b border-gray-100 space-y-1.5 text-xs shrink-0">
+        {/* Barra de Seleção de Canal + Status */}
+        <div className="px-6 py-2.5 bg-gray-50 border-b border-gray-100 space-y-2 text-xs shrink-0">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {evoStatus.loading ? (
-                <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
-                  <Loader2 size={14} className="animate-spin" />
-                  Verificando conexão com Evolution API...
-                </span>
-              ) : evoStatus.connected ? (
-                <span className="inline-flex items-center gap-1.5 text-green-700 bg-green-100 px-2.5 py-1 rounded-full font-semibold">
-                  <Wifi size={13} />
-                  WhatsApp conectado ({evoStatus.instance})
-                </span>
-              ) : !evoStatus.configured ? (
-                <span className="inline-flex items-center gap-1.5 text-amber-800 bg-amber-100 px-2.5 py-1 rounded-full font-semibold">
-                  <WifiOff size={13} />
-                  Evolution API não configurada corretamente
-                </span>
-              ) : (
-                <span className="inline-flex items-center gap-1.5 text-red-700 bg-red-100 px-2.5 py-1 rounded-full font-semibold">
-                  <WifiOff size={13} />
-                  Instância {evoStatus.instance || ''} desconectada ({evoStatus.state})
-                </span>
-              )}
-            </div>
-            <button
-              type="button"
-              onClick={checkEvolutionStatus}
-              disabled={evoStatus.loading}
-              className="inline-flex items-center gap-1 text-gray-600 hover:text-[#1E2732] font-medium disabled:opacity-50"
+            <div
+              className="inline-flex bg-white p-0.5 rounded-lg border border-gray-200"
+              role="group"
+              aria-label="Canal de envio"
             >
-              <RefreshCw size={13} className={evoStatus.loading ? 'animate-spin' : ''} />
-              Atualizar status
-            </button>
+              {(
+                [
+                  { id: 'whatsapp', label: 'WhatsApp', icon: MessageCircle },
+                  { id: 'email', label: 'E-mail', icon: Mail },
+                  { id: 'ambos', label: 'Ambos', icon: Send },
+                ] as const
+              ).map(opt => {
+                const Icon = opt.icon;
+                const active = sendChannel === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    onClick={() => setSendChannel(opt.id)}
+                    className={`px-3 py-1.5 rounded-md font-semibold inline-flex items-center gap-1.5 transition-colors ${
+                      active
+                        ? 'bg-[#1E2732] text-white'
+                        : 'text-gray-600 hover:text-[#1E2732]'
+                    }`}
+                  >
+                    <Icon size={13} />
+                    <span>{opt.label}</span>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {sendViaWhatsApp && (
+                evoStatus.loading ? (
+                  <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
+                    <Loader2 size={13} className="animate-spin" />
+                    WhatsApp...
+                  </span>
+                ) : evoStatus.connected ? (
+                  <span className="inline-flex items-center gap-1.5 text-green-700 bg-green-100 px-2.5 py-1 rounded-md font-semibold">
+                    <Wifi size={12} />
+                    WhatsApp OK ({evoStatus.instance})
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-red-700 bg-red-100 px-2.5 py-1 rounded-md font-semibold">
+                    <WifiOff size={12} />
+                    {!evoStatus.configured ? 'Evolution não config.' : `WhatsApp ${evoStatus.state}`}
+                  </span>
+                )
+              )}
+
+              {sendViaEmail && (
+                emailStatus.loading ? (
+                  <span className="inline-flex items-center gap-1.5 text-gray-600 font-medium">
+                    <Loader2 size={13} className="animate-spin" />
+                    SMTP...
+                  </span>
+                ) : emailStatus.configured ? (
+                  <span className="inline-flex items-center gap-1.5 text-blue-700 bg-blue-100 px-2.5 py-1 rounded-md font-semibold">
+                    <Mail size={12} />
+                    E-mail pronto{emailStatus.user ? ` (${emailStatus.user})` : ''}
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1.5 text-amber-800 bg-amber-100 px-2.5 py-1 rounded-md font-semibold">
+                    <AlertCircle size={12} />
+                    SMTP não configurado
+                  </span>
+                )
+              )}
+
+              <button
+                type="button"
+                onClick={() => {
+                  checkEvolutionStatus();
+                  checkEmailStatus();
+                }}
+                disabled={evoStatus.loading || emailStatus.loading}
+                className="inline-flex items-center gap-1 text-gray-600 hover:text-[#1E2732] font-medium disabled:opacity-50"
+              >
+                <RefreshCw size={12} className={evoStatus.loading || emailStatus.loading ? 'animate-spin' : ''} />
+                Atualizar
+              </button>
+            </div>
           </div>
-          {!evoStatus.loading && !evoStatus.connected && evoStatus.message && (
+
+          {sendViaWhatsApp && !evoStatus.loading && !evoStatus.connected && evoStatus.message && (
             <p className="text-[11px] text-red-700 bg-red-50/80 border border-red-100 rounded-lg px-2.5 py-1.5">
               {evoStatus.message}
+            </p>
+          )}
+          {sendViaEmail && !emailStatus.loading && !emailStatus.configured && emailStatus.message && (
+            <p className="text-[11px] text-amber-800 bg-amber-50/80 border border-amber-200 rounded-lg px-2.5 py-1.5">
+              {emailStatus.message}
             </p>
           )}
         </div>
@@ -789,7 +1070,7 @@ export default function EnviarWhatsappRepasseModal({
               <div>
                 <p className="font-bold">Envio realizado com sucesso!</p>
                 <p className="text-xs mt-0.5">
-                  Arquivos enviados para {successInfo.phone}: {successInfo.filesSent.join(', ')}.
+                  Enviado via {successInfo.summary}: {successInfo.filesSent.join(', ')}.
                 </p>
               </div>
             </div>
@@ -810,18 +1091,51 @@ export default function EnviarWhatsappRepasseModal({
               />
             </div>
 
-            <div className="space-y-1">
-              <label className="text-xs font-semibold text-gray-600 uppercase">
-                Número do WhatsApp (com DDD) *
-              </label>
-              <input
-                type="text"
-                value={destinatarioNumero}
-                onChange={(e) => setDestinatarioNumero(e.target.value)}
-                placeholder="Ex: (11) 99999-9999"
-                className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
-              />
-            </div>
+            {sendViaWhatsApp && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  Número do WhatsApp (com DDD) *
+                </label>
+                <input
+                  type="text"
+                  value={destinatarioNumero}
+                  onChange={(e) => setDestinatarioNumero(e.target.value)}
+                  placeholder="Ex: (11) 99999-9999"
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
+
+            {sendViaEmail && (
+              <div className="space-y-1">
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  E-mail do Proprietário *
+                </label>
+                <input
+                  type="email"
+                  value={destinatarioEmail}
+                  onChange={(e) => setDestinatarioEmail(e.target.value)}
+                  placeholder="Ex: proprietario@email.com"
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
+
+            {sendViaEmail && (
+              <div className={sendChannel === 'ambos' ? 'md:col-span-2 space-y-1' : 'md:col-span-2 space-y-1'}>
+                <label className="text-xs font-semibold text-gray-600 uppercase">
+                  Assunto do E-mail *
+                </label>
+                <input
+                  type="text"
+                  value={emailAssunto}
+                  onChange={(e) => setEmailAssunto(e.target.value)}
+                  placeholder="Prestação de Contas e Repasse"
+                  maxLength={200}
+                  className="w-full p-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-[#F47B20] outline-none"
+                />
+              </div>
+            )}
           </div>
 
           {/* 2. Controle do que será enviado */}
@@ -1118,6 +1432,137 @@ export default function EnviarWhatsappRepasseModal({
                   )}
                 </div>
               </div>
+
+              {/* Card 5: Nota Fiscal — PDF e/ou XML (Opcional) */}
+              <div
+                className={`md:col-span-2 p-3.5 rounded-xl border flex flex-col gap-3 transition-colors ${
+                  !includeNotaFiscal
+                    ? 'border-gray-200 bg-gray-50 opacity-75'
+                    : notaFiscalPdfAnexo || notaFiscalXmlAnexo
+                    ? 'border-green-200 bg-green-50/50'
+                    : 'border-dashed border-amber-300 bg-amber-50/30'
+                }`}
+              >
+                <label className="flex items-start gap-2.5 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={includeNotaFiscal}
+                    onChange={(e) => setIncludeNotaFiscal(e.target.checked)}
+                    className="mt-1 rounded border-gray-300 text-[#F47B20] focus:ring-[#F47B20]"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-bold text-[#1E2732] flex items-center gap-1.5">
+                      <FileText size={14} className="text-amber-600 shrink-0" />
+                      Nota Fiscal (Opcional — PDF e/ou XML)
+                    </p>
+                    <p className="text-xs text-gray-500 mt-0.5">
+                      Anexe apenas o PDF, apenas o XML ou os dois juntos. Só será citada na mensagem se estiver marcada.
+                    </p>
+                  </div>
+                </label>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5 pl-6">
+                  {/* Slot PDF da Nota Fiscal */}
+                  <div className="p-2.5 rounded-lg bg-white border border-gray-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#1E2732] inline-flex items-center gap-1.5">
+                        <FileText size={13} className="text-amber-600 shrink-0" />
+                        Arquivo PDF (DANFSE)
+                      </span>
+                      {notaFiscalPdfAnexo && (
+                        <button
+                          type="button"
+                          onClick={() => processReceiptFile(null, setNotaFiscalPdfAnexo, setIncludeNotaFiscal, 'nf_pdf')}
+                          className="text-[11px] text-red-600 hover:underline"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                    {notaFiscalPdfAnexo && (
+                      <p className="text-[11px] text-green-800 truncate" title={notaFiscalPdfAnexo.file.name}>
+                        {notaFiscalPdfAnexo.file.name} ({formatBytes(notaFiscalPdfAnexo.file.size)})
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={nfPdfInputRef}
+                        type="file"
+                        accept=".pdf,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (f) processReceiptFile(f, setNotaFiscalPdfAnexo, setIncludeNotaFiscal, 'nf_pdf');
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => nfPdfInputRef.current?.click()}
+                        className="text-[11px] font-medium text-amber-700 hover:bg-amber-50 inline-flex items-center gap-1 bg-white border border-amber-200 px-2.5 py-1 rounded-md"
+                      >
+                        <Upload size={12} />
+                        {notaFiscalPdfAnexo ? 'Trocar PDF' : 'Anexar PDF'}
+                      </button>
+                      {notaFiscalPdfAnexo && (
+                        <button
+                          type="button"
+                          onClick={() => setPreviewTarget(previewTarget === 'nf_pdf' ? 'none' : 'nf_pdf')}
+                          className="text-[11px] font-medium text-[#1E2732] hover:text-[#F47B20] inline-flex items-center gap-1 bg-white border border-gray-200 px-2.5 py-1 rounded-md"
+                        >
+                          <Eye size={12} />
+                          {previewTarget === 'nf_pdf' ? 'Ocultar' : 'Visualizar'}
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Slot XML da Nota Fiscal */}
+                  <div className="p-2.5 rounded-lg bg-white border border-gray-200 space-y-2">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold text-[#1E2732] inline-flex items-center gap-1.5">
+                        <FileCode2 size={13} className="text-indigo-600 shrink-0" />
+                        Arquivo XML
+                      </span>
+                      {notaFiscalXmlAnexo && (
+                        <button
+                          type="button"
+                          onClick={() => processXmlFile(null)}
+                          className="text-[11px] text-red-600 hover:underline"
+                        >
+                          Remover
+                        </button>
+                      )}
+                    </div>
+                    {notaFiscalXmlAnexo && (
+                      <p className="text-[11px] text-green-800 truncate" title={notaFiscalXmlAnexo.file.name}>
+                        {notaFiscalXmlAnexo.file.name} ({formatBytes(notaFiscalXmlAnexo.file.size)})
+                      </p>
+                    )}
+                    <div className="flex flex-wrap items-center gap-2">
+                      <input
+                        ref={nfXmlInputRef}
+                        type="file"
+                        accept=".xml,application/xml,text/xml"
+                        className="hidden"
+                        onChange={(e) => {
+                          const f = e.target.files?.[0] || null;
+                          if (f) processXmlFile(f);
+                          e.target.value = '';
+                        }}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => nfXmlInputRef.current?.click()}
+                        className="text-[11px] font-medium text-indigo-700 hover:bg-indigo-50 inline-flex items-center gap-1 bg-white border border-indigo-200 px-2.5 py-1 rounded-md"
+                      >
+                        <Upload size={12} />
+                        {notaFiscalXmlAnexo ? 'Trocar XML' : 'Anexar XML'}
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
 
             {renderAttachmentPreview()}
@@ -1141,6 +1586,9 @@ export default function EnviarWhatsappRepasseModal({
                       includeRepasse,
                       includeCondominio,
                       includeIptu,
+                      includeNotaFiscal,
+                      hasNfPdf: !!notaFiscalPdfAnexo,
+                      hasNfXml: !!notaFiscalXmlAnexo,
                     })
                   );
                 }}
@@ -1194,17 +1642,31 @@ export default function EnviarWhatsappRepasseModal({
               type="button"
               onClick={handleConfirmSend}
               disabled={!canSend}
-              className="px-5 py-2.5 bg-green-600 text-white rounded-xl hover:bg-green-700 font-semibold text-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
+              className={`px-5 py-2.5 text-white rounded-xl font-semibold text-sm transition-colors flex items-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm ${
+                sendChannel === 'email'
+                  ? 'bg-blue-600 hover:bg-blue-700'
+                  : sendChannel === 'ambos'
+                  ? 'bg-[#1E2732] hover:bg-[#111827]'
+                  : 'bg-green-600 hover:bg-green-700'
+              }`}
             >
               {sending ? (
                 <>
                   <Loader2 size={16} className="animate-spin" />
-                  Enviando pelo WhatsApp...
+                  {sendChannel === 'email'
+                    ? 'Enviando por E-mail...'
+                    : sendChannel === 'ambos'
+                    ? 'Enviando (WhatsApp + E-mail)...'
+                    : 'Enviando pelo WhatsApp...'}
                 </>
               ) : (
                 <>
                   <Send size={16} />
-                  Confirmar e Enviar ({selectedCount})
+                  {sendChannel === 'email'
+                    ? `Enviar por E-mail (${selectedCount})`
+                    : sendChannel === 'ambos'
+                    ? `Enviar nos 2 Canais (${selectedCount})`
+                    : `Confirmar e Enviar (${selectedCount})`}
                 </>
               )}
             </button>
