@@ -141,13 +141,6 @@ const styles = StyleSheet.create({
     width: 150,
     position: 'relative',
   },
-  secondaryLogo: {
-    position: 'absolute',
-    top: -20,
-    right: 0,
-    width: 60,
-    height: 'auto',
-  },
   logoText: {
     fontSize: 16,
     fontWeight: 'bold',
@@ -403,7 +396,6 @@ export const InquilinoPDF = ({ cobranca, contrato, inquilino, imovel, coInquilin
       <View style={styles.headerContainer}>
         <Text style={styles.headerTitle}>{isComplementar ? "Fechamento complementar" : "Prestação de contas"}</Text>
         <View style={styles.logoContainer}>
-          <Image src={logo3Path} style={styles.secondaryLogo} />
           <Image src={logo1Path} style={{ width: 120 }} />
         </View>
       </View>
@@ -697,7 +689,6 @@ export const ProprietarioPDF = ({ repasse, cobranca, contrato, proprietario, inq
       <View style={styles.headerContainer}>
         <Text style={styles.headerTitle}>{isComplementar ? "Fechamento complementar" : "Prestação de contas"}</Text>
         <View style={styles.logoContainer}>
-          <Image src={logo3Path} style={styles.secondaryLogo} />
           <Image src={logo1Path} style={{ width: 120 }} />
         </View>
       </View>
@@ -887,7 +878,6 @@ export const ProprietarioPDF = ({ repasse, cobranca, contrato, proprietario, inq
       <View style={styles.headerContainer}>
         <Text style={styles.headerTitle}>{isComplementar ? "Repasse complementar" : "Demonstrativo de Repasse"}</Text>
         <View style={styles.logoContainer}>
-          <Image src={logo3Path} style={styles.secondaryLogo} />
           <Image src={logo1Path} style={{ width: 120, height: 'auto' }} />
         </View>
       </View>

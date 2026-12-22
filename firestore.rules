@@ -210,22 +210,5 @@ service cloud.firestore {
       allow read: if canReadOperational();
       allow write: if isOperadorOrAdmin();
     }
-
-    // Onboarding: Tokens de convite (hash SHA-256; zero acesso público)
-    match /onboarding_tokens/{docId} {
-      allow read, write: if isOperadorOrAdmin();
-    }
-
-    // Onboarding: Pré-cadastros em staging (zero acesso público; escrita pública apenas via Admin SDK)
-    match /pre_cadastros/{docId} {
-      allow read: if canReadOperational();
-      allow write: if isOperadorOrAdmin();
-    }
-
-    // Onboarding: Checklist dinâmico de documentos por tipo de ficha (zero acesso público)
-    match /onboarding_checklists/{docId} {
-      allow read: if canReadOperational();
-      allow write: if isOperadorOrAdmin();
-    }
   }
 }

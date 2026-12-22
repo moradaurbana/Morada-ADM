@@ -302,13 +302,9 @@ export class BackendSchedulerService {
 
     if (envPublic && envPrivate) {
       this.vapidKeys = { publicKey: envPublic, privateKey: envPrivate, subject: envSubject };
-    } else if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY são obrigatórias em produção para manter assinaturas Web Push persistentes. Configure-as no .env.'
-      );
     } else {
       console.warn(
-        'Aviso: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes. Usando chaves efêmeras apenas em desenvolvimento.'
+        'Aviso: VAPID_PUBLIC_KEY/VAPID_PRIVATE_KEY ausentes. Gerando chaves efêmeras para o ambiente.'
       );
       const generated = webpush.generateVAPIDKeys();
       this.vapidKeys = {

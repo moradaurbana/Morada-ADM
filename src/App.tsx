@@ -19,9 +19,6 @@ import Alertas from './pages/Alertas';
 import RotinaFinanceira from './pages/RotinaFinanceira';
 import Intermediacoes from './pages/Intermediacoes';
 import Usuarios from './pages/Usuarios';
-import Onboarding from './pages/Onboarding';
-import PublicOnboarding from './pages/PublicOnboarding';
-import { findOnboardingRouteByPathname } from './types/onboarding';
 
 const AccessBlockedScreen = () => {
   const { user, accessStatus, accessMessage, logout, refreshProfile } = useAuth();
@@ -135,7 +132,6 @@ function AppRoutes() {
         <Route path="gestao-manutencoes" element={<GestaoManutencoes />} />
         <Route path="alertas" element={<Alertas />} />
         <Route path="intermediacoes" element={<Intermediacoes />} />
-        <Route path="onboarding" element={<Onboarding />} />
         <Route
           path="usuarios"
           element={
@@ -149,40 +145,7 @@ function AppRoutes() {
   );
 }
 
-const PublicSubdomainFallback = () => (
-  <div className="min-h-screen flex items-center justify-center bg-[#F4F4F9] p-6">
-    <div className="max-w-md w-full bg-white rounded-2xl border border-[#D3D7DE] p-8 text-center">
-      <h1 className="text-xl font-semibold text-[#1E2732] mb-2">
-        Morada Urbana Consultoria Imobiliária
-      </h1>
-      <p className="text-sm text-[#7B8491] leading-relaxed">
-        Utilize o link pessoal enviado pela nossa equipe via WhatsApp para acessar sua ficha cadastral.
-      </p>
-    </div>
-  </div>
-);
-
 export default function App() {
-  const pathname = typeof window !== 'undefined' ? window.location.pathname : '/';
-  const hostname = typeof window !== 'undefined' ? window.location.hostname.toLowerCase() : '';
-  const publicOnboardingRoute = findOnboardingRouteByPathname(pathname);
-
-  if (publicOnboardingRoute) {
-    return (
-      <ErrorBoundary>
-        <PublicOnboarding route={publicOnboardingRoute} />
-      </ErrorBoundary>
-    );
-  }
-
-  if (hostname === 'cadastro.moradaurbana.com.br') {
-    return (
-      <ErrorBoundary>
-        <PublicSubdomainFallback />
-      </ErrorBoundary>
-    );
-  }
-
   return (
     <ErrorBoundary>
       <AuthProvider>
